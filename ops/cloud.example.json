@@ -1,0 +1,7 @@
+{
+  "GOOGLE_CLOUD_PROJECT": "your-tinkili-project",
+  "FIREBASE_API_KEY": "replace-with-firebase-web-api-key",
+  "FIREBASE_APP_ID": "replace-with-firebase-web-app-id",
+  "FIREBASE_APP_CHECK_KEY": "replace-with-recaptcha-enterprise-site-key",
+  "TINKILI_OWNER_EMAILS": ""
+}

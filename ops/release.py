@@ -1,0 +1,135 @@
+"""Check the exact Cloud Run upload and deploy only with an explicit target."""
+
+import argparse
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PATTERNS = [
+    "app/*.py",
+    "web/src/*.ts",
+    "web/src/*.tsx",
+    "web/src/*.css",
+    "web/public/*.png",
+    "web/public/*.svg",
+    "web/public/*.webmanifest",
+    "web/public/*.js",
+    "web/index.html",
+    "web/vite.config.ts",
+    "web/tsconfig.json",
+    "web/shell.mjs",
+    "web/worker.js",
+    "web/package.json",
+    "web/package-lock.json",
+    "Dockerfile",
+    "requirements.txt",
+    ".dockerignore",
+]
+REQUIRED = {"GOOGLE_CLOUD_PROJECT", "FIREBASE_API_KEY", "FIREBASE_APP_ID", "FIREBASE_APP_CHECK_KEY"}
+OPTIONAL = {"TINKILI_OWNER_EMAILS"}
+
+
+def config(path):
+    settings = json.loads(path.read_text())
+    if (
+        not isinstance(settings, dict)
+        or set(settings) - REQUIRED - OPTIONAL
+        or REQUIRED - settings.keys()
+    ):
+        raise ValueError(
+            "Use just the keys from ops/cloud.example.json. Sarvam belongs in Secret Manager."
+        )
+    for k, v in settings.items():
+        if (
+            not isinstance(v, str)
+            or "\n" in v
+            or (k in REQUIRED and (not v.strip() or v.startswith(("replace-", "your-"))))
+        ):
+            raise ValueError(f"Fill in {k} first.")
+    if not re.fullmatch("[a-z][a-z0-9-]{4,28}[a-z0-9]", settings["GOOGLE_CLOUD_PROJECT"]):
+        raise ValueError("Check the dedicated project ID.")
+    return {**settings, "TINKILI_MODE": "cloud"}
+
+
+def preflight():
+    files = {p.relative_to(ROOT).as_posix() for pattern in PATTERNS for p in ROOT.glob(pattern)}
+    actual = set(
+        subprocess.check_output(
+            ["gcloud", "meta", "list-files-for-upload"], cwd=ROOT, text=True
+        ).splitlines()
+    )
+    if actual != files or any((ROOT / p).is_symlink() for p in files):
+        raise ValueError(
+            f"Upload mismatch. Check the ignore rules. Unexpected {sorted(actual - files)}, missing {sorted(files - actual)}"
+        )
+    for name in (
+        "app/main.py",
+        "web/src/main.tsx",
+        "web/public/manifest.webmanifest",
+        "Dockerfile",
+        "requirements.txt",
+        "web/package-lock.json",
+    ):
+        if name not in files:
+            raise ValueError(f"Missing {name}")
+    print(
+        f"Validated {len(files)} deployment files. No local data, .env files or cloud configuration will be uploaded."
+    )
+
+
+def command(settings, version, env_file):
+    project = settings["GOOGLE_CLOUD_PROJECT"]
+    if not re.fullmatch("[1-9][0-9]*", version):
+        raise ValueError("Enter the numeric version of the tinkili-sarvam secret.")
+    return [
+        "gcloud",
+        "run",
+        "deploy",
+        "tinkili",
+        f"--project={project}",
+        "--region=asia-south1",
+        "--source=.",
+        "--allow-unauthenticated",
+        "--ingress=all",
+        f"--service-account=tinkili-runtime@{project}.iam.gserviceaccount.com",
+        "--min-instances=0",
+        "--max-instances=2",
+        "--concurrency=12",
+        "--timeout=90s",
+        "--memory=512Mi",
+        "--cpu=1",
+        f"--env-vars-file={env_file}",
+        f"--set-secrets=SARVAM_API_KEY=tinkili-sarvam:{version}",
+    ]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--secret-version", default="1")
+    parser.add_argument("--deploy-to", metavar="PROJECT_ID")
+    opts = parser.parse_args()
+    preflight()
+    if not opts.config:
+        if opts.deploy_to:
+            parser.error("--deploy-to requires --config")
+        print("Preflight only. No cloud resources changed.")
+        return
+    settings = config(opts.config)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "runtime.yaml"
+        path.write_text(json.dumps(settings))
+        cmd = command(settings, opts.secret_version, path)
+        if opts.deploy_to is None:
+            print("Dry run for", settings["GOOGLE_CLOUD_PROJECT"], "in asia-south1. No deployment.")
+            return
+        if opts.deploy_to != settings["GOOGLE_CLOUD_PROJECT"]:
+            parser.error("Target does not match the configuration.")
+        subprocess.run(cmd, check=True, cwd=ROOT)
+
+
+if __name__ == "__main__":
+    main()

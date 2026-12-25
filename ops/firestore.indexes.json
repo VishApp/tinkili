@@ -1,0 +1,9 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "tinkili_shops", "fieldPath": "content", "indexes": [] },
+    { "collectionGroup": "tinkili_shops", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "tinkili_limits", "fieldPath": "content", "indexes": [] },
+    { "collectionGroup": "tinkili_limits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] }
+  ]
+}

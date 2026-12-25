@@ -1,0 +1,46 @@
+"""Run inside a clean local Tinkili container. Never uses a live identity or AI."""
+
+import os
+import time
+
+import httpx
+
+
+def main():
+    with httpx.Client(base_url=f"http://127.0.0.1:{os.getenv('PORT', '8080')}", timeout=8) as c:
+        for n in range(40):
+            try:
+                if c.get("/healthz").json().get("ok"):
+                    break
+            except httpx.ConnectError:
+                time.sleep(0.5)
+        else:
+            raise RuntimeError("The local server did not start.")
+        assert c.get("/api/config").json() == {"mode": "local"}
+        assert "Tinkili" in c.get("/").text
+        assert c.get("/manifest.webmanifest").json()["display"] == "standalone"
+        assert c.get("/sw.js").status_code == 200
+        assert c.get("/.env").status_code == 404
+        before = c.get("/api/shop").raise_for_status().json()
+        assert before["demo"] and not before["voice"]
+        p = (
+            c.post(
+                "/api/plan",
+                json={
+                    "revision": 0,
+                    "text": "Asha took 2 milk and 1 bread. ₹60 by UPI, rest on credit.",
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert p["title"] == "Sale · ₹96"
+        for _ in range(2):
+            s = c.post("/api/confirm", json={"token": p["token"]}).raise_for_status().json()
+            assert s["revision"] == 1 and s["reports"]["day"]["profit"] == 17
+            assert s["accounts"][0]["balance"] == 176
+        print("PASS · web shell, manifest, worker, private shop, split sale and retry")
+
+
+if __name__ == "__main__":
+    main()
