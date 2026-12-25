@@ -174,6 +174,12 @@ def _normalize(text: str) -> str:
     text = _digits(unicodedata.normalize("NFC", text)).lower().replace("’", "'")
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
     text = re.sub(r"\b(\w+)-(litres?|liters?|[mk]?[lg])\b", r"\1 \2", text)
+    # In "udhaar likh do", do is a verb, not the quantity two.
+    text = re.sub(
+        r"\b(?:udhaar|udhar|उधार|khaate pe|credit)\b(?: (?:likh|(?:mein )?(?:daal|dal)) do\b)?",
+        "credit",
+        text,
+    )
     text = _NUMBER_WORD.sub(lambda m: _WORDS[m[0]], text)
     text = re.sub(
         r"\b(" + "|".join(_TENS) + r")(?:[- ]([1-9])\b)?\b",
@@ -195,7 +201,6 @@ def _normalize(text: str) -> str:
         text = re.sub(rf"(?<=\d)\s*(?:{pattern})\b", unit, text)
     text = re.sub(r"(?<=\d)\s*[x×]\s*(?=[a-z])", " ", text)
     text = re.sub(r"\b(?:u\.?p\.?i\.?|gpay|phonepe|google pay)\b", "upi", text)
-    text = re.sub(r"\b(?:udhaar|udhar|उधार|khaate pe)\b", "credit", text)
     return " ".join(text.split()).strip(" .!?।")
 
 
@@ -348,7 +353,8 @@ def _sale(text: str, cat: _Catalog) -> dict | None:
         text = text[: match.start()]
     match = re.search(
         rf"[, .]+(?:(?:paid|paying) )?{_MONEY}\s*(?:(?:by|on|in|via|through|se) )?"
-        r"(cash|upi)[,. ]+(?:(?:and|the) )?(?:rest|remaining|balance|baaki|baki)(?: on| is)? credit$",
+        r"(cash|upi)(?: (?:se|mein))?(?: (?:diya|diye))?[,. ]+"
+        r"(?:(?:and|the) )?(?:rest|remaining|balance|baaki|baki)(?: on| is)? credit$",
         text,
     )
     if match:
