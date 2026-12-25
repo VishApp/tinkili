@@ -55,10 +55,20 @@ def test_simple_bills_are_local(parse, text):
         "Asha took 2 milk and 1 bread, ₹60 by UPI rest on credit.",
         "Asha took 2 milk and 1 bread. ₹60 by UPI, rest on credit.",
         "Asha ne 2 doodh aur ek bread liya, ६० upi baaki udhaar",
+        "Asha ne 2 milk packets aur ek bread liya, 60 rupaye UPI se diye, baaki udhaar likh do.",
+        "Asha ne do milk packets aur ek bread liya. Sixty rupees UPI se diye, baki udhar mein daal do.",
     ],
 )
 def test_split_bill(parse, text):
     assert parse(text) == {"type": "sale", "items": ORDER, "customer": "asha", "method": "upi", "paid": 60}
+
+
+def test_hinglish_cash_split(parse):
+    sale = parse("Asha ko 2 bread diye, 30 cash mein diya, baaki udhar likh do")
+    assert sale == {
+        "type": "sale", "items": [{"item": "bread", "qty": 2}],
+        "customer": "asha", "method": "cash", "paid": 30,
+    }
 
 
 @pytest.mark.parametrize(
@@ -149,6 +159,9 @@ def test_shop_questions(parse, text, fields):
         "Asha paid ₹60, 2 milk",
         "Asha paid ₹60 by cash and ₹50 by UPI",
         "Asha took 2 milk, ₹60 by UPI, rest on credit by cash",
+        "2 milk aur 1 bread, 60 UPI se diye, baaki udhaar likh do",
+        "Asha ne 2 milk aur 1 bread liya, 60 UPI se nahi diye, baaki udhaar likh do",
+        "Asha ne 2 milk aur 1 bread liya, 60 UPI se diye, baaki udhaar likh do, 2 eggs",
         "2 1 L coconut oil",
         "2 boxes of milk",
     ],
