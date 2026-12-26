@@ -94,7 +94,9 @@ def test_directory_has_only_public_catalogues_and_distinct_sessions(clients):
         public = get(c, "orders", headers)
         assert set(row) == {"key", "name", "products", "active", "sessionId"}
         assert row["active"] == 0 and row["sessionId"] == public["sessionId"]
-        assert all(set(p) == {"id", "name", "unit", "price", "qty"} for p in row["products"])
+        assert all(
+            set(p) - {"labels"} == {"id", "name", "unit", "price", "qty"} for p in row["products"]
+        )
         assert row["products"] == public["products"]
         assert row["name"] == shop["storeName"] == public["store"]
         assert shop["storeKey"] == key and bool(shop["accounts"]) == (key == "lakshmi")
@@ -291,7 +293,7 @@ def test_market_interprets_once_without_changing_any_shop(clients, text, lang, m
     def trace(text, lang, products, accounts, *args):
         called.append(text)
         assert not accounts
-        assert all(set(p) == {"id", "name", "unit"} for p in products)
+        assert all(set(p) == {"id", "name", "unit", "labels"} for p in products)
         assert sum(p["name"] == "Milk" for p in products) == 1
         return interpret(text, lang, products, accounts, *args)
 
@@ -345,3 +347,16 @@ def test_buy_again_only_shows_completed_items_for_current_buyer(clients):
     assert last["items"] == [{"item": "milk", "unit": "pack", "name": "Milk", "qty": 1}]
     assert "lastPickup" not in stores(other)["daily"]
     assert "lastPickup" not in stores(c)["lakshmi"]
+
+
+def test_search_labels_do_not_expose_private_shop_details(clients):
+    owner, _ = clients
+    commit(owner, GREEN, type="product", item="tomato", aliases=["private-note"], barcode="52938")
+    public = product(stores(owner)["green"], "tomato")
+    assert "tomato" in public["labels"]
+    assert "private-note" not in str(public)
+    assert "52938" not in str(public)
+    commit(owner, GREEN, type="product", item="tomato", name="Custom harvest")
+    renamed = product(stores(owner)["green"], "tomato")
+    assert "labels" not in renamed
+    assert renamed["name"] == "Custom harvest"
