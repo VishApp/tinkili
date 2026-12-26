@@ -1,16 +1,6 @@
-import type { Goods } from './orders'
-import type { Line } from './model'
-import { groceries } from './groceries.ts'
+import type { Line, Goods, Listing, Wanted } from '../shared/model'
+import { groceries } from '../shared/groceries.ts'
 
-export type Wanted = Line & { name: string; unit: string }
-export type Listing = {
-  key: string
-  name: string
-  sessionId: string
-  products: Goods[]
-  active: number
-  lastPickup?: { at: string; items: Wanted[] }
-}
 export type Match = { shop: Listing; items: Wanted[]; total: number }
 export type Visit = { mode: 'basket' | 'tracking'; offer?: Match; draftKey?: string }
 export type Comparison = { items: Wanted[]; stores: Listing[] }
