@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { localeOptions } from './languages'
-import { formatDate, money, type Account, type Period } from './model'
-import { CounterError, inCloud, ownerEnabled, pickupPreview, message, refresh } from './api'
-import { Icon } from './Art'
+import { localeOptions } from '../shared/languages'
+import { formatDate, money, type Account, type Period } from '../shared/model'
+import { CounterError, inCloud, ownerEnabled, pickupPreview, message, refresh } from '../shared/api'
+import { Icon } from '../shared/Art'
 import {
   type Route,
   useCounter,
@@ -15,7 +15,7 @@ import {
   DataRow,
   datalist,
   fieldData,
-} from './ui'
+} from '../shared/ui'
 
 function Reveal() {
   const { hide, privacy } = useCounter()
