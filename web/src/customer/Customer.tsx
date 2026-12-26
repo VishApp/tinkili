@@ -263,7 +263,7 @@ function GroceryShop({
   }
   const nearby = isStores(query.text)
   const filtered = matches(products, query.text)
-  const shown = (nearby && !filtered.length) || listRequest(query.text) ? products : filtered
+  const shown = (nearby && !filtered.length) || listRequest(query.text, products) ? products : filtered
   async function check() {
     const result = await control.quote(cart)
     if (result) {
@@ -466,6 +466,7 @@ function GroceryShop({
               <StorePhoto store={board.storeKey} />
             </section>
             <ShopperVoice
+              products={products}
               list={control.list}
               dock={{
                 left: (
@@ -515,7 +516,7 @@ function GroceryShop({
             <div className="market-heading">
               <h2>
                 {t(
-                  query.text && !nearby && !listRequest(query.text)
+                  query.text && !nearby && !listRequest(query.text, products)
                     ? 'Search results'
                     : 'Everyday groceries',
                 )}
