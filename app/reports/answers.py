@@ -1,7 +1,7 @@
 from datetime import date
 
-from . import balances
-from .domain import check, day_after, forecast, money, product, rs, rupees, view
+from app.reports import balances
+from app.shop.domain import check, day_after, forecast, money, product, rs, rupees, view
 
 
 def _sales_insight(s, r, period, topic):
