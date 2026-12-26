@@ -13,12 +13,13 @@ _ARRIVAL = re.compile(
     r"(?:received|got|receive|restocked|stock in|delivered|took delivery of)\s+"
 )
 _ADD = re.compile(
-    r"^(?:(?:can|could|would|will) you (?:please )?)?(?:please )?"
+    r"^(?:(?:can|could|would|will) (?:you|we) (?:please )?)?(?:please )?"
     r"(?:add|put|enter|record) (.+?) (?:in|into|to) (?:the |my |our )?(?:stock|inventory)$"
 )
 _END = re.compile(
     r" (?:has |have |just )?(?:arrived|came in|came|were delivered|was delivered)(?: today)?$"
 )
+_ADD_THEM = re.compile(r"\b(?:add|put) (?:it|them|this) (?:to|in) (?:the )?(?:stock|inventory)$")
 _RETRY = "Give one delivery at a time, with the exact pack and the number received."
 _UNITS = r"packets?|packs?|pkts?|pieces?|bottles?|loaves|loaf|boxes|box|units?|kg|tubs?"
 _NEGATIVE = re.compile(
@@ -171,9 +172,9 @@ def _parse(text, cat, day):
         if re.search(r"[?？؟]", text):
             raise lang._Unclear("Check History for past deliveries. Say “received” to add stock.")
         body = _END.sub("", body)
-    elif re.search(r"\b(?:add|put) (?:it|them|this) (?:to|in) (?:the )?(?:stock|inventory)$", body):
+    elif _ADD_THEM.search(body):
         body = re.sub(
-            r"[., ]+(?:(?:can|could|will) you )?(?:please )?(?:add|put) "
+            r"[., ]+(?:(?:can|could|would|will) (?:you|we) )?(?:please )?(?:add|put) "
             r"(?:it|them|this) (?:to|in) (?:the )?(?:stock|inventory)$",
             "",
             body,
@@ -258,15 +259,74 @@ def _resume(raw, previous, cat):
     return state
 
 
+_ADD_VERB = r"(?:add|put|enter|record|include|log)\b"
+_REQUEST = re.compile(
+    r"(?:\b(?:can|could|would|will) (?:you|we) (?:please )?|\b(?:please|kindly) |(?<=[.,!]) )"
+    + _ADD_VERB
+)
+_DELIVERY = re.compile(
+    r"\b(?:receiv(?:ed|ing)|got|arriv(?:ed|al)|came|come|delivered|delivery|dropped off|"
+    r"new stock|fresh stock|restocked)\b"
+)
+_CONFLICT = re.compile(
+    r"\b(?:orders?|bills?|billing|basket|cart|customer|list|sell|sold|sales?|buy|from|"
+    r"expiry|expires?|expiring|cancel\w*|fail\w*|refus\w*|declin\w*|outgoing|outbound|"
+    r"unpaid|per|balance|total|count|instead|should|would have|could have|last|ago|next|"
+    r"how|when|why|did|whether|enough|possible|new (?:item|product))\b|[@₹]"
+)
+_UNCONFIRMED = re.compile(
+    r"n['’]t\b|\b(?:may|might|will|would|could|soon|later|pending|tomorrow|due|yet|"
+    r"waiting|planned|scheduled|delayed|on (?:the|its) way|(?:i|we) (?:have )?(?:just )?"
+    r"(?:delivered|dropped off))\b|^(?:(?:today|so)[, ]+)?delivered\b"
+)
+
+
+def refers_to_delivery(request):
+    # Reuse the first clause's product only if the request has no other product description.
+    remainder = re.sub(r"^.*?\b" + _ADD_VERB, "", request)
+    return not re.sub(
+        rf"\b(?:\d+|{_UNITS}|it|them|these|those|this|that|more|another|extra|additional|"
+        r"like|of|to|into|in|the|my|our|stock|inventory|please|now|today)\b",
+        "",
+        remainder,
+    ).strip()
+
+
+def _delivery_request(text):
+    raw = " ".join(text.lower().replace("’", "'").split())
+    request = _REQUEST.search(raw)
+    if not request:
+        return None
+    intro = raw[: request.start()].rstrip(" .,!").removesuffix(" and").rstrip(" ,")
+    if not _DELIVERY.search(intro) or lang.is_question(intro):
+        return None
+    return intro, raw[request.start() :].strip()
+
+
 def turn(text, products, accounts, day, previous=None, resolve=None):
-    if not previous and not re.search(
-        r"\b(?:receiv\w*|got|restocked|stock|inventory|delivered|arrived|came|aaye)\b|"
-        r"വന്നു|എത്തി|സ്റ്റോക്കിൽ|स्टॉक|आए",
-        text,
-        re.I,
+    clauses = None if previous else _delivery_request(text)
+    if (
+        not previous
+        and not clauses
+        and not re.search(
+            r"\b(?:receiv\w*|got|restocked|stock|inventory|delivered|arrived|came|aaye)\b|"
+            r"വന്നു|എത്തി|സ്റ്റോക്കിൽ|स्टॉक|आए",
+            text,
+            re.I,
+        )
     ):
         return None
     cat = lang.Catalog(products, accounts)
+    if clauses:
+        intro, request = clauses
+        if _UNCONFIRMED.search(intro) or any(
+            _NEGATIVE.search(part) or _CONFLICT.search(part) for part in clauses
+        ):
+            return questions.clarify("What arrived at this shop? Give one item and its quantity.")
+        # Preserve the existing local path for "5 milk arrived. Add them to stock."
+        if _ARRIVAL.match(intro) or not _ADD_THEM.search(request.rstrip(" .!?？؟।")):
+            action = resolve(("receive",), clauses=clauses) if resolve else None
+            return action or questions.clarify(_RETRY)
     try:
         if previous:
             update = _resume(text.lower().strip(" .!?？؟।"), previous, cat)
