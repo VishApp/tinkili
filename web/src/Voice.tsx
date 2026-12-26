@@ -1,22 +1,35 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Bird, Icon, silk } from './Art'
-import { localeOptions } from './languages'
+import { Preferences, useSettings } from './Preferences'
+import { StoreChoice } from './StoreChoice'
 import { capture } from './speech'
+import { setMicActive } from './Spoken'
 import { useCounter, useWords, type Screen } from './ui'
+import type { SwitchView } from './Storefront'
 import type { Draft } from './model'
 
+const copy: Record<string, { opening: string; sending: string; pause: string }> = {
+  en: { opening: 'Opening mic…', sending: 'Transcribing…', pause: 'Pause to send' },
+  ml: { opening: 'മൈക്ക് തുറക്കുന്നു…', sending: 'എഴുതുന്നു…', pause: 'നിർത്തിയാൽ അയയ്ക്കും' },
+  hi: { opening: 'माइक खुल रहा है…', sending: 'लिख रही हूँ…', pause: 'रुकें तो भेजें' },
+}
+
 type Props = {
+  forget: () => void
+  go: SwitchView
   blocked: boolean
   page: Screen
   language: (id: string) => void
   input: (value: string) => void
   submit: () => void
-  voice: (data: Blob, draft: Draft) => void
+  voice: (data: Blob, draft: Draft) => Promise<void>
   problem: (error: unknown) => void
   listening: boolean
   transcribing: boolean
 }
 export function Voice({
+  forget,
+  go,
   blocked,
   page,
   language,
@@ -31,15 +44,25 @@ export function Voice({
     { t, locale } = useWords()
   const [phase, setPhase] = useState<'ready' | 'opening' | 'on'>('ready')
   const [elapsed, count] = useState(0)
+  const [typing, type] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (typing) field.current?.focus()
+  }, [typing])
+  useEffect(() => {
+    type(false)
+  }, [draft.id, page])
+  const { speech } = useSettings()
+  const words = copy[locale.id] ?? copy.en
   const stop = useRef<ReturnType<typeof capture> | undefined>(undefined)
+
   function cancel() {
     stop.current?.()
     stop.current = undefined
+    setMicActive(false)
     setPhase('ready')
   }
-  useEffect(() => {
-    cancel()
-  }, [page, draft.id, locale.id, blocked])
+  useLayoutEffect(cancel, [draft.id, shop.shopId, locale.id, speech, blocked, page])
   useEffect(() => {
     if (phase !== 'on') return
     const start = Date.now()
@@ -47,39 +70,46 @@ export function Voice({
     return () => clearInterval(timer)
   }, [phase])
   useEffect(() => {
+    const leave = () => {
+      forget()
+      cancel()
+    }
     const hide = () => {
-      if (document.hidden) cancel()
+      if (document.hidden) leave()
     }
     const focus = (event: FocusEvent) => {
-      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) cancel()
+      if (event.target instanceof Element && event.target.matches('input, select, textarea'))
+        cancel()
     }
     document.addEventListener('visibilitychange', hide)
-    window.addEventListener('pagehide', cancel)
+    window.addEventListener('pagehide', leave)
+    window.addEventListener('offline', cancel)
     document.addEventListener('focusin', focus)
     return () => {
-      stop.current?.()
+      cancel()
       document.removeEventListener('visibilitychange', hide)
-      window.removeEventListener('pagehide', cancel)
+      window.removeEventListener('pagehide', leave)
+      window.removeEventListener('offline', cancel)
       document.removeEventListener('focusin', focus)
     }
   }, [])
-  function tap() {
-    if (phase !== 'ready') {
-      stop.current?.(phase === 'on')
-      cancel()
-      return
-    }
+
+  function begin() {
+    if (document.hidden || blocked || busy || listening) return
     if (!shop.voice) {
+      type(true)
       problem(new Error('Voice isn’t configured. Type your command below.'))
       return
     }
+    type(false)
+    setMicActive(true)
     setPhase('opening')
     count(0)
     stop.current = capture(
       () => setPhase('on'),
       (blob) => {
         cancel()
-        voice(blob, draft)
+        void voice(blob, draft)
       },
       (error) => {
         cancel()
@@ -87,85 +117,118 @@ export function Voice({
       },
     )
   }
+
+  function tap() {
+    if (phase === 'on') stop.current?.(true)
+    else if (phase === 'opening') cancel()
+    else begin()
+  }
   const active = phase !== 'ready'
+  const showType = !active && (typing || Boolean(draft.text))
   const label =
     phase === 'on'
       ? t('Listening…')
       : phase === 'opening'
-        ? 'Opening mic…'
+        ? words.opening
         : transcribing
-          ? 'Transcribing…'
+          ? words.sending
           : t('Tap to speak')
   return (
     <header inert={blocked} className={'voice-pane' + (active ? ' recording' : '')}>
       <div className="brandbar">
-        <button className="brand" aria-label="Tinkili home" onClick={() => open('home')}>
-          <Bird />
-          <span>Tinkili{shop.demo && <small className="sample">Sample shop</small>}</span>
-        </button>
+        <div className="voice-context">
+          <button
+            className="brand"
+            aria-label="Tinkili home"
+            onClick={() => go('start')}
+            disabled={busy || listening || active}
+          >
+            <Bird />
+            <span>Tinkili</span>
+          </button>
+          {shop.storeName && (
+            <StoreChoice name={shop.storeName} disabled={busy || listening || active || blocked} />
+          )}
+        </div>
         <div className="controls">
-          <label className="locale" dir="ltr">
-            <Icon name="globe" size={17} />
-            <span dir="auto">{locale.native}</span>
-            <Icon name="down" size={14} />
-            <select
-              name="language"
-              aria-label={'Language · ' + locale.native}
-              value={locale.id}
-              onChange={(e) => language(e.target.value)}
-            >
-              {localeOptions.map((option) => (
-                <option key={option.id} value={option.id} lang={option.id}>
-                  {option.native}
-                  {option.id === 'en' ? '' : ' · ' + option.en}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button className="round history" aria-label={t('History')} onClick={() => open('activity')}>
+          <Preferences onDisplay={language} disabled={active || busy || listening} />
+          <button
+            className="round history"
+            aria-label={t('History')}
+            onClick={() => open('activity')}
+          >
             <Icon name="history" />
           </button>
         </div>
       </div>
-      <div className="ask">
-        <button
-          className={'speak ' + (active ? 'hear' : '')}
-          aria-label={active ? t('Done') : label}
-          onClick={tap}
-          disabled={!active && (busy || listening)}
-        >
-          {silk}
-          <span className="mic-space">
-            <span className="orb">
-              <Icon name={active ? 'stop' : 'mic'} size={44} weight={1.8} />
+      <div className={'ask' + (showType ? ' typing' : '')}>
+        <div className="voice-rail">
+          <button
+            className={'speak ' + (active ? 'hear' : '')}
+            aria-label={active ? t('Done') : label}
+            onClick={tap}
+            disabled={!active && (busy || listening)}
+          >
+            {silk}
+            <span className="mic-space">
+              <span className="orb">
+                <Icon name={active ? 'stop' : 'mic'} size={44} weight={1.8} />
+              </span>
             </span>
-          </span>
-          <span className="speak-label" aria-live="polite">
-            {label}
-          </span>
-        </button>
-        {active && (
-          <div className="record-actions">
-            <button type="button" className="link" onClick={cancel}>
-              {t('Cancel')}
+            <span className="speak-label" aria-live="polite">
+              {label}
+            </span>
+          </button>
+          {active && (
+            <div className="record-actions">
+              <button type="button" className="link" onClick={() => cancel()}>
+                {t('Cancel')}
+              </button>
+              <span className="small recording-time">
+                {phase === 'on' && words.pause}
+                <span>{elapsed}s / 30s</span>
+              </span>
+              <button className="link" disabled={phase !== 'on'} onClick={tap}>
+                {t('Done')}
+              </button>
+            </div>
+          )}
+          {!active && (
+            <button
+              type="button"
+              className="type-toggle"
+              aria-label={t('Or type here…')}
+              aria-expanded={showType}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                if (typing) field.current?.blur()
+                else type(true)
+              }}
+            >
+              <Icon name="keyboard" size={22} />
             </button>
-            <span className="small">{elapsed}s / 30s</span>
-            <button className="link" disabled={phase !== 'on'} onClick={tap}>
-              {t('Done')}
-            </button>
-          </div>
-        )}
+          )}
+        </div>
         <form
+          hidden={!showType}
           className="typebar"
           onSubmit={(e) => {
             e.preventDefault()
             cancel()
             e.currentTarget.querySelector('input')?.blur()
+            type(false)
             submit()
           }}
         >
-          <Icon name="keyboard" />
           <input
+            ref={field}
+            onBlur={() => type(false)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                field.current?.blur()
+              }
+            }}
             type="text"
             dir="auto"
             name="message"
@@ -187,7 +250,7 @@ export function Voice({
       </div>
       <div className="desktop-foot">
         <span className="small">
-          {shop.demo ? 'Sample shop' : 'My shop'} · {t('Bill')} {draft.id}
+          {t('Bill')} {draft.id}
         </span>
         <button className="link" onClick={() => open('waiting')}>
           Open bills <Icon name="go" size={15} />
