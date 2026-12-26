@@ -71,7 +71,8 @@ export const time = (stamp: string) =>
     timeZone: 'Asia/Kolkata',
   })
 export const shortCode = (order: Order) => '#' + order.id.slice(-6).toUpperCase()
-export const readBoard = (view: 'shopper' | 'merchant') => request<Board>('orders?view=' + view)
+export const readBoard = (view: 'shopper' | 'merchant', signal?: AbortSignal) =>
+  request<Board>('orders?view=' + view, undefined, signal)
 
 export function useOrders(
   view: 'shopper' | 'merchant',
@@ -142,14 +143,14 @@ export function useOrders(
       spin(false)
     }
   }
-  async function preview<T>(path: 'basket' | 'orders/quote', body: object) {
+  async function preview<T>(path: 'basket' | 'orders/quote', body: object, signal?: AbortSignal) {
     if (!board) throw new Error('Open the shop again.')
-    const read = (revision: number) => request<T>(path, { revision, ...body })
+    const read = (revision: number) => request<T>(path, { revision, ...body }, signal)
     try {
       return await read(board.revision)
     } catch (error) {
       if (!(error instanceof CounterError && error.refreshCatalogue)) throw error
-      const current = await readBoard('shopper')
+      const current = await readBoard('shopper', signal)
       if (current.sessionId !== board.sessionId) throw new Error('Reopen your basket.')
       apply(current)
       return read(current.revision)
@@ -158,8 +159,8 @@ export function useOrders(
   function quote(items: Line[]) {
     return task(() => preview<Quote>('orders/quote', { items }))
   }
-  function list(text: string, lang: string) {
-    return preview<{ items: Line[]; wording?: string }>('basket', { text, lang })
+  function list(text: string, lang: string, signal?: AbortSignal) {
+    return preview<{ items: Line[]; wording?: string }>('basket', { text, lang }, signal)
   }
   async function submit(
     action: Step | 'order',
