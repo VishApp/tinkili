@@ -38,6 +38,7 @@ export function ShopperVoice({
   const [phase, set] = useState<'idle' | 'opening' | 'listening' | 'working'>('idle')
   const stop = useRef<ReturnType<typeof capture> | undefined>(undefined)
   const generation = useRef(0)
+  const pendingVoice = useRef<AbortController | null>(null)
   const submitted = useRef<string | undefined>(undefined)
   const field = useRef<HTMLTextAreaElement>(null)
   const latestAdd = useRef(add)
@@ -48,6 +49,8 @@ export function ShopperVoice({
   }, [query.text, busy])
   function cancel() {
     generation.current++
+    pendingVoice.current?.abort()
+    pendingVoice.current = null
     submitted.current = undefined
     stop.current?.()
     stop.current = undefined
@@ -61,6 +64,7 @@ export function ShopperVoice({
     return () => {
       document.removeEventListener('visibilitychange', hide)
       generation.current++
+      pendingVoice.current?.abort()
       stop.current?.()
     }
   }, [])
@@ -75,7 +79,11 @@ export function ShopperVoice({
     notify('')
     let comparison: Search | undefined
     try {
-      const { text, lang } = input instanceof Blob ? await hear(input, speech) : input
+      const controller = new AbortController()
+      pendingVoice.current = controller
+      const { text, lang } = input instanceof Blob
+        ? await hear(input, speech, controller.signal)
+        : input
       if (seq !== generation.current) return
       const request = { text: text.trim(), lang: lang || locale.id + '-IN' }
       submitted.current = request.text
@@ -83,11 +91,11 @@ export function ShopperVoice({
       const shopping = onComparison && comparisonText(text)
       if (onComparison && shopping) {
         comparison = request
-        const result = await fetchData<Comparison>('stores/list', { ...request, text: shopping })
+        const result = await fetchData<Comparison>('stores/list', { ...request, text: shopping }, controller.signal)
         if (seq !== generation.current) return
         onComparison(result)
       } else if (list && listRequest(text)) {
-        const data = await list(request.text, request.lang)
+        const data = await list(request.text, request.lang, controller.signal)
         if (seq !== generation.current) return
         latestAdd.current?.(data.items, basket ?? [], data.wording)
         search({ text: '' })
@@ -99,6 +107,7 @@ export function ShopperVoice({
       notify(message(e))
     } finally {
       if (seq === generation.current) {
+        pendingVoice.current = null
         submitted.current = undefined
         set('idle')
       }
