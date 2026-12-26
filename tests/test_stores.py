@@ -6,8 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import auth, main
-from app.domain import IST
+from app import main
+from app.platform import auth
+from app.shop.domain import IST
 
 TODAY = datetime(2026, 12, 26, 11, 0, tzinfo=IST)
 GREEN = {"X-Tinkili-Catalogue": "green"}
@@ -280,7 +281,7 @@ def test_public_product_names(clients, headers, text, sku):
     [("2 milk and 1 bread", "en-IN"), ("രണ്ട് പാൽ ഒരു ബ്രെഡ്", "ml-IN"), ("दो दूध और एक ब्रेड", "hi-IN")],
 )
 def test_market_interprets_once_without_changing_any_shop(clients, text, lang, monkeypatch):
-    from app import language
+    from app.assistant import language
 
     c, _ = clients
     before = stores(c)
