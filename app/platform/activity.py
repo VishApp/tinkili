@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from datetime import timedelta
 from uuid import uuid4
 
+from fastapi.routing import APIRoute
 from starlette.background import BackgroundTask
 
 from app.platform import store, usage
@@ -84,10 +85,26 @@ def provider(paise):
         event["calls"] += 1
 
 
+def measured(units, outcome, elapsed):
+    if (event := ACTIVE.get()) is not None:
+        # Both dictionaries are built by Meter from allowlisted metadata only.
+        event.setdefault("providers", []).append({**units, **outcome, "ms": round(elapsed * 1000)})
+
+
+def _endpoint(request, event):
+    route = request.scope.get("route")
+    if not event.get("shop") or not isinstance(route, APIRoute) or request.method not in route.methods:
+        return False
+    # Never retain raw URLs, path values, query strings or user-supplied headers.
+    event["endpoint"] = f"{request.method} {route.path}"
+    return True
+
+
 async def monitor(request, call_next):
-    stage = STAGES.get(request.url.path)
-    if not stage or request.method != "POST":
+    path = request.url.path
+    if not path.startswith("/api/") or path == "/api/health":
         return await call_next(request)
+    stage = STAGES.get(path) if request.method == "POST" else None
     start = time.monotonic()
     event = dict(
         id=uuid4().hex, stage=stage, outcome="success", context=None, intent=None,
@@ -102,14 +119,14 @@ async def monitor(request, call_next):
             intent("basket")
         response = await call_next(request)
     except Exception:
-        if event.get("shop") or receipts:
+        if _endpoint(request, event) or receipts:
             finish(event, 500, start)
             await BackgroundTask(_complete, request.app.state.db, event, receipts)()
         raise
     finally:
         ACTIVE.reset(token)
         usage.RECEIPTS.reset(batch)
-    if event.get("shop") or receipts:
+    if _endpoint(request, event) or receipts:
         finish(event, response.status_code, start)
         response.headers["X-Tinkili-Event"] = event["id"]
         response.background = BackgroundTask(_complete, request.app.state.db, event, receipts)
@@ -120,12 +137,15 @@ def finish(event, status, start):
     if status >= 400:
         event["outcome"] = "limited" if status == 429 else "error"
     event.update(ms=round((time.monotonic() - start) * 1000), status=status,
-                 at=store._now().isoformat())
+                 requestAt=store._now().isoformat())
+    # Keep separate indexed windows so polling and photos never evict agent history.
+    if event.get("stage") and event.get("shop"):
+        event["at"] = event["requestAt"]
 
 
 def _complete(db, event, receipts):
     usage.flush(db, receipts)
-    if event.get("shop"):
+    if event.get("endpoint"):
         _write(db, event)
 
 
@@ -146,21 +166,22 @@ def _write(db, event):
         logging.warning("Studio activity write failed for event %s", event["id"])
 
 
-def recent(db, shop=None):
+def recent(db, shop=None, *, requests=False):
+    field = "requestAt" if requests else "at"
     cutoff = (store._now() - WINDOW).isoformat()
     if isinstance(db, store.SQLiteStore):
-        query = "SELECT content FROM records WHERE bucket=? AND json_extract(content,'$.at')>?"
+        query = f"SELECT content FROM records WHERE bucket=? AND json_extract(content,'$.{field}')>?"
         params = [COLLECTION, cutoff]
         if shop:
             query += " AND json_extract(content,'$.shop')=?"
             params.append(shop)
-        query += " ORDER BY json_extract(content,'$.at') DESC LIMIT 200"
+        query += f" ORDER BY json_extract(content,'$.{field}') DESC LIMIT 200"
         with closing(sqlite3.connect(db.path)) as conn:
             return [json.loads(row[0]) for row in conn.execute(query, params)]
     from google.cloud.firestore_v1.base_query import FieldFilter
 
-    query = db.db.collection(COLLECTION).where(filter=FieldFilter("at", ">", cutoff))
+    query = db.db.collection(COLLECTION).where(filter=FieldFilter(field, ">", cutoff))
     if shop:
         query = query.where(filter=FieldFilter("shop", "==", shop))
-    rows = query.order_by("at", direction="DESCENDING").limit(200).stream()
+    rows = query.order_by(field, direction="DESCENDING").limit(200).stream()
     return [{k: v for k, v in doc.to_dict().items() if k != "expiresAt"} for doc in rows]
