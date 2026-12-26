@@ -6,6 +6,7 @@
 !web/
 !web/package*.json
 !web/index.html
+!web/studio.html
 !web/tsconfig.json
 !web/vite.config.ts
 !web/shell.mjs
@@ -17,6 +18,8 @@
 !web/public/
 !web/public/*.svg
 !web/public/*.png
+!web/public/pickup-groceries.webp
+!web/public/pickup-stores.webp
 !web/public/*.webmanifest
 !web/public/*.js
 !web/public/*.json
