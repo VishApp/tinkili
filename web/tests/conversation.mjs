@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { chromium } from 'playwright'
-import { wav } from '../src/speech.ts'
+import { wav } from '../src/shared/speech.ts'
 
 const origin = new URL(process.argv[2]).origin
 assert(['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname))
@@ -35,6 +35,8 @@ try {
     'Who wants me the money?',
     'Customers',
     'What is my stock?',
+    'Today orders got packed.',
+    "Today's orders delivered.",
   ]
   const errors = []
   const plans = []
@@ -151,6 +153,12 @@ try {
   assert.equal(plans[9].kind, 'answer')
   assert.equal(plans[9].tab, 'stock')
   await page.getByRole('main').getByRole('heading', { name: plans[9].title, exact: true }).waitFor()
+  await turn()
+  await turn()
+  assert.equal(plans[10].title, 'Today · Orders packed · 0')
+  assert.equal(plans[11].title, 'Today · Picked up · 0')
+  assert.equal(plans[11].tab, 'orders')
+  assert.doesNotMatch(await page.locator('main').innerText(), /new transcript|Use transcript/)
   assert.equal(plays, 0)
   assert.deepEqual(inputs.map((input) => input.text), questions)
   for (let i = 0; i < 2; i++) {
