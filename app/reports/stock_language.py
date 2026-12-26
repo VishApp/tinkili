@@ -1,8 +1,8 @@
 """Render stock answers from the same shop snapshot without a translation request."""
 
-from . import analysis_reports
-from .domain import available, day_after, forecast, product, rs
-from .lexicon import LABELS
+from app.assistant.lexicon import LABELS
+from app.reports import analysis_reports
+from app.shop.domain import available, day_after, forecast, product, rs
 
 _UNITS = {
     "pack": ("പാക്കറ്റ്", "पैकेट"),
@@ -30,7 +30,7 @@ def _name(label, ml):
     return label
 
 
-def _amount(n, unit, ml):
+def format_amount(n, unit, ml):
     return f"{n} {_UNITS.get(unit, (unit, unit))[0 if ml else 1]}"
 
 
@@ -44,7 +44,7 @@ def _stock(packs, day, ml, out):
         if out and qty:
             continue
         name = _name(pack["name"], ml)
-        amount = _amount(qty, pack["unit"], ml)
+        amount = format_amount(qty, pack["unit"], ml)
         if out:
             lines.append(f"{name} · {amount}")
             continue
@@ -66,7 +66,7 @@ def _inventory(rows, span, ml):
     if len(rows) == 1:
         row = rows[0]
         name = _name(row["name"], ml)
-        amount = _amount(row["available"], row["unit"], ml)
+        amount = format_amount(row["available"], row["unit"], ml)
         summary = f"{name} · {amount} ലഭ്യമാണ്." if ml else f"{name} · {amount} उपलब्ध हैं।"
     else:
         summary = (
@@ -77,7 +77,7 @@ def _inventory(rows, span, ml):
     needed = [r for r in rows if r["buy"]]
     if needed:
         picks = ", ".join(
-            f"{_name(r['name'], ml)} {_amount(r['buy'], r['unit'], ml)}" for r in needed[:3]
+            f"{_name(r['name'], ml)} {format_amount(r['buy'], r['unit'], ml)}" for r in needed[:3]
         )
         extra = len(needed) - 3
         if extra > 0:
@@ -124,7 +124,7 @@ def _restock(shop, packs, day, span, ml):
             continue
         have = available(pack, day)
         buy = max(0, target - have)
-        quantity = _amount(buy, pack["unit"], ml)
+        quantity = format_amount(buy, pack["unit"], ml)
         detail = (
             (
                 f"{name} · {quantity} കൂടി വാങ്ങാം. {days} ദിവസത്തിൽ {sold} വിറ്റു. ആവശ്യം ഏകദേശം {target}, ബാക്കി {have}."
@@ -180,7 +180,7 @@ def _units(plan, shop, action, day, ml):
     when = _WHEN[period][0 if ml else 1]
     if plan.get("insight", {}).get("kind") == "units":
         insight = plan["insight"]
-        amount = _amount(insight["sold"], insight["unit"], ml)
+        amount = format_amount(insight["sold"], insight["unit"], ml)
         name = _name(insight["product"], ml)
         title = f"{name} · {amount} വിറ്റു" if ml else f"{name} की बिक्री · {amount}"
         return title, [
@@ -202,7 +202,7 @@ def _units(plan, shop, action, day, ml):
         value = analysis_reports._measure(rows, action["topic"], pack["id"] if pack else None)
         if value is None:
             return ("കണക്കില്ല" if ml else "रिकॉर्ड नहीं है"), len(rows)
-        return (_amount(value, pack["unit"], ml) if pack else str(value)), len(rows)
+        return (format_amount(value, pack["unit"], ml) if pack else str(value)), len(rows)
 
     current, days = window(end)
     lines = [f"{when} · {current}"]
