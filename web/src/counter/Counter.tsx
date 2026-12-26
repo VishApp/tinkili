@@ -91,6 +91,24 @@ function panel(route: InventoryRoute) {
       return <Home />
   }
 }
+function afterSave(route: InventoryRoute, action?: Action): InventoryRoute {
+  if (action?.type === 'reset') return { page: 'home' }
+  switch (route.page) {
+    case 'new':
+    case 'edit':
+    case 'receive':
+      return { page: 'stock' }
+    case 'pay':
+    case 'promise':
+    case 'creditRequest':
+      return { page: action?.type === 'payment' && action.supplier ? 'suppliers' : 'credit' }
+    case 'request':
+    case 'outreach':
+      return { page: 'requests' }
+    default:
+      return route
+  }
+}
 function restore(key: string): Drawer {
   try {
     const stored = sessionStorage.getItem(key)
@@ -121,18 +139,30 @@ export function Counter({
   const receiptKey = key + '-confirming'
   const [drawer, setDrawer] = useState(() => restore(key))
   const [route, navigate] = useState<InventoryRoute>({ page: inbox && initial.demo ? 'orders' : 'home' })
-  const [result, display] = useState<(Plan & { text?: string; editText?: string; question?: string; inputLang?: string | null; saved?: boolean; byVoice?: boolean; resume?: Plan }) | null>(() =>
+  const [result, display] = useState<(Plan & { text?: string; editText?: string; question?: string; inputLang?: string | null; saved?: boolean; confirmedRevision?: number; byVoice?: boolean; resume?: Plan }) | null>(() =>
     unfinished(receiptKey),
   )
   const [retry, hold] = useState(Boolean(result?.token))
   const [updateReady, ready] = useState(false)
   const [notice, warn] = useState('')
+  const [saved, showSaved] = useState<{ revision: number; title: string; detail?: string }>()
+  useEffect(() => {
+    if (!saved) return
+    const timer = window.setTimeout(() => showSaved(undefined), 8000)
+    return () => window.clearTimeout(timer)
+  }, [saved])
   const [lost, savingError] = useState(false)
   const [hidden, hide] = useState(!initial.demo)
   const [busy, pending] = useState(false)
   const lock = useRef(false)
   const [recording, setRecording] = useState(false)
   const [transcribing, voiceBill] = useState<number>()
+  const transcription = useRef<AbortController | null>(null)
+  function leaveVoice() {
+    forget()
+    transcription.current?.abort()
+  }
+  useEffect(() => () => transcription.current?.abort(), [])
   const [online, connect] = useState(navigator.onLine)
   const { t, english, locale } = useWords()
   const body = useRef<HTMLElement>(null)
@@ -193,12 +223,20 @@ export function Counter({
     }
   }
   function dismiss(keepReport = false) {
+    showSaved(undefined)
     at.current++
     if (!keepReport) forget()
     display(null)
     warn('')
   }
   function cancelReview() {
+    if (result?.resume?.receipt && result.kind !== 'guide' && !result.token) {
+      at.current++
+      leaveVoice()
+      warn('')
+      display(result.resume)
+      return
+    }
     const token = result?.receipt ?? result?.token
     dismiss()
     if (!token || result?.saved) return
@@ -268,6 +306,7 @@ export function Counter({
     problem(error)
   }
   function voiceProblem(error: unknown) {
+    if (result?.receipt) return problem(error)
     if ((result && !result.saved && result.kind !== 'guide') || (!result && page === 'today')) {
       warn('')
       display({ kind: 'clarify', title: t('Try again'), lines: [message(error)], receipt: result?.receipt })
@@ -283,10 +322,12 @@ export function Counter({
     if (lock.current) return
     lock.current = true
     const visit = ++at.current
+    const voiceSignal = spoken ? transcription.current?.signal : undefined
     const receipt = typeof input === 'string' && !result?.saved && !reconsider
       ? result?.receipt : undefined
     const selected = typeof input === 'string' && origin.sale.items.length ? origin.sale : undefined
     pending(true)
+    showSaved(undefined)
     warn('')
     display(null)
     try {
@@ -301,7 +342,9 @@ export function Counter({
         ),
         speech,
         receipt,
+        voiceSignal,
       )
+      if (voiceSignal?.aborted) return
       if (!isCurrent(origin, visit)) {
         if (spoken && typeof input === 'string' && plan.action?.type === 'sale')
           parkLateSpeech(origin, input, true)
@@ -321,13 +364,15 @@ export function Counter({
       const clear = typed && result?.editText == null && origin.text
       if (sale || clear) mutate({ ...(sale && { sale }), ...(clear && { text: '' }) })
       if (sale) navigate({ page: 'bill' })
+      const reading = !plan.cancelled && (plan.kind === 'answer' || plan.kind === 'clarify')
+      const delivery = result?.resume?.receipt ? result.resume : result?.receipt ? result : undefined
       display({
         ...plan,
-        receipt: plan.receipt ?? (plan.kind === 'clarify' && !plan.context ? receipt : undefined),
+        receipt: plan.receipt ?? (reading ? delivery?.receipt : undefined),
         editText: typed && plan.kind === 'clarify' && !plan.context && !receipt ? input : undefined,
         byVoice: spoken,
-        resume: (plan.kind === 'answer' || plan.kind === 'clarify') && !plan.cancelled && !receipt
-          ? (result?.kind === 'guide' ? result : result?.resume)
+        resume: reading
+          ? delivery ?? (result?.kind === 'guide' ? result : result?.resume)
           : undefined,
         question: plan.kind === 'answer' && typeof input === 'string' ? input : undefined,
         inputLang,
@@ -339,32 +384,40 @@ export function Counter({
             : undefined,
       })
     } catch (error) {
-      if (!isCurrent(origin, visit)) return
+      if (voiceSignal?.aborted || !isCurrent(origin, visit)) return
       if (typeof input !== 'string' || (error instanceof CounterError && error.status === 409))
         await failure(error)
       else display({
         kind: 'clarify', title: t('Try again'), lines: [message(error)], text: input,
         editText: !origin.text || result?.editText != null ? input : undefined,
         guide: result?.guide, receipt,
+        resume: receipt ? result?.resume ?? result ?? undefined : undefined,
       })
     } finally {
+      if (voiceSignal?.aborted && receipt && isCurrent(origin, visit)) display(result)
       pending(false)
       lock.current = false
     }
   }
   async function record(data: Blob, origin: Draft) {
+    const request = new AbortController()
+    transcription.current = request
     voiceBill(origin.id)
-    if (result?.kind === 'answer' && !result.saved) display(null)
+    if (result?.kind === 'answer' && !result.saved && !result.receipt) display(null)
     warn('')
     const visit = at.current
     try {
-      const { text, lang } = await hear(data, speech)
+      const { text, lang } = await hear(data, speech, request.signal)
+      if (request.signal.aborted) return
       if (!isCurrent(origin, visit) || lock.current) parkLateSpeech(origin, text)
       else await review(text, origin, true, lang)
     } catch (error) {
-      if (isCurrent(origin, visit)) voiceProblem(error)
+      if (!request.signal.aborted && isCurrent(origin, visit)) voiceProblem(error)
     } finally {
-      voiceBill(undefined)
+      if (transcription.current === request) {
+        transcription.current = null
+        voiceBill(undefined)
+      }
     }
   }
   async function confirm() {
@@ -373,8 +426,11 @@ export function Counter({
     pending(true)
     warn('')
     hold(true)
+    const confirmedRevision = retry ? result.confirmedRevision : latestRevision.current + 1
+    const confirmation = { ...result, confirmedRevision }
+    display(confirmation)
     try {
-      sessionStorage.setItem(receiptKey, JSON.stringify(result))
+      sessionStorage.setItem(receiptKey, JSON.stringify(confirmation))
     } catch {
       savingError(true)
     }
@@ -393,8 +449,24 @@ export function Counter({
       if (type === 'sale') save(next(current.current, true))
       if (type === 'reset') save(fresh())
       resolved()
-      navigate({ page: 'home' })
-      display({ ...result, token: undefined, receipt: undefined, kind: 'answer', saved: true })
+      if (changed.revision !== confirmedRevision) {
+        dismiss()
+        navigate({ page: 'activity' })
+        showSaved({ revision: changed.revision, title: result.title })
+      } else if (type === 'sale') {
+        navigate({ page: 'home' })
+        display({ ...confirmation, token: undefined, receipt: undefined, kind: 'answer', saved: true })
+      } else {
+        dismiss()
+        navigate(afterSave(route, result.action))
+        const action = result.action
+        const item = action?.type === 'receive' && changed.products.find(p => p.id === action.item)
+        showSaved({
+          revision: changed.revision,
+          title: item && action?.type === 'receive' ? t(item.name) + ' +' + action.qty : result.title,
+          detail: type === 'receive' ? result.lines[0] : undefined,
+        })
+      }
     } catch (error) {
       if (error instanceof CounterError && error.status >= 400 && error.status < 500) resolved()
       await failure(error)
@@ -442,21 +514,10 @@ export function Counter({
   const editor = result?.editText ?? draft.text
   const singleBalance = result?.context?.kind === 'credit' && result.context.account &&
     result.kind === 'answer' && result.lines.length === 1
-  const undoable = result?.saved && shop.canUndo
-  const savedAction = result?.saved && result.action?.type
-  const jump =
-    savedAction === 'shared' || savedAction === 'request'
-      ? 'requests'
-      : savedAction === 'pickup'
-        ? 'today'
-        : result?.context?.kind.startsWith('order_')
-          ? 'orders'
-          : result?.tab
-  const jumpLabel = jump === 'requests'
-    ? 'Missing items'
-    : jump === 'orders' && shop.demo
-      ? 'Orders'
-      : tabs.find(([id]) => id === jump)?.[2]
+  const undoable = result?.saved && shop.canUndo && result.confirmedRevision === shop.revision
+  const shortcut = result?.context?.kind.startsWith('order_') && shop.demo
+    ? 'orders' : result?.tab === 'requests' ? 'requests' : undefined
+  const decision = isReview || result?.saved || result?.resume?.receipt || shortcut
   return (
     <CounterContext.Provider value={ctx}>
       <div
@@ -473,22 +534,24 @@ export function Counter({
         <Voice
           go={go}
           blocked={retry}
-          forget={forget}
+          forget={leaveVoice}
           page={page}
           turn={at.current}
           value={editor}
           recording={setRecording}
           language={(id) => {
-            if (id !== locale.id && !retry && !result?.token) display(null)
+            if (id !== locale.id && !retry && !result?.token && !result?.receipt) display(null)
+            showSaved(undefined)
             switchLanguage(locales[id])
             at.current++
           }}
           input={(text) => {
+            showSaved(undefined)
             warn('')
             if (result?.receipt) {
               at.current++
               display(isReview
-                ? { kind: 'guide', title: result.title, lines: result.lines, receipt: result.receipt, editText: text }
+                ? { kind: 'guide', title: result.title, lines: result.lines, receipt: result.receipt, editText: text, resume: result }
                 : { ...result, editText: text })
               return
             }
@@ -530,6 +593,20 @@ export function Counter({
           {busy && (
             <div className="loading" role="status">
               Working…
+            </div>
+          )}
+          {saved && saved.revision === shop.revision && !result && !busy && (
+            <div className="save-notice">
+              <Icon name="tick" size={19} />
+              <div className="grow" role="status">
+                <span>{t('Saved')}</span> · <bdi>{saved.title}</bdi>
+                {saved.detail && <p dir="auto">{saved.detail}</p>}
+              </div>
+              {shop.canUndo && page !== 'activity' && (
+                <button className="link" onClick={() => review({ type: 'undo' })}>
+                  <Icon name="undo" size={17} />{t('Undo')}
+                </button>
+              )}
             </div>
           )}
           {page === 'bill' && draft.pendingText && !retry && !result && !busy && (
@@ -612,17 +689,19 @@ export function Counter({
                 </p>
               )}
               {singleBalance && <span className="small" dir="auto">{result.title}</span>}
-              <h1 dir="auto">{singleBalance ? result.lines[0] : result.title}</h1>
+              <div className="answer-heading">
+                <h1 dir="auto">{singleBalance ? result.lines[0] : result.title}</h1>
+                {!busy && !retry && !result.saved && transcribing === undefined && result.speech &&
+                  result.speech.lang === replyCode(locale.id, speech) + '-IN' && (
+                    <Spoken key={result.speech.signature} speech={result.speech} />
+                  )}
+              </div>
               {result.action?.type === 'product' && result.action.photo && (
                 <ProductPhoto
                   name={result.action.name ?? t('Item')}
                   photo={result.action.photo}
                   hero
                 />
-              )}
-              {!busy && !retry && !result.saved && result.speech &&
-                result.speech.lang === replyCode(locale.id, speech) + '-IN' && (
-                <Spoken key={result.speech.signature} speech={result.speech} />
               )}
               {result.guide && (
                 <div className="guide-progress">
@@ -685,7 +764,7 @@ export function Counter({
                   {t('Edit')} · {t('New item')}
                 </button>
               )}
-              {result.resume && (
+              {result.resume && !result.resume.receipt && (
                 <button className="alt" disabled={busy} onClick={() => display(result.resume!)}>
                   {t('Back')} · {result.resume.title}
                 </button>
@@ -730,7 +809,7 @@ export function Counter({
               {result.suggestion && (
                 <RememberReport key={result.suggestion} id={result.suggestion} />
               )}
-              {result.question && (result.route === 'local' || result.route === 'remembered') && (
+              {result.question && !result.receipt && (result.route === 'local' || result.route === 'remembered') && (
                 <button className="link rethink" disabled={busy} onClick={() =>
                   review(result.question!, active(current.current), result.byVoice, result.inputLang, true)
                 }>
@@ -748,7 +827,7 @@ export function Counter({
             </div>
           )}
         </main>
-        {result && !result.choices && result.kind !== 'guide' && (
+        {result && decision && !result.choices && result.kind !== 'guide' && (
           <div className="actionrow decision">
             {isReview ? (
               <>
@@ -778,28 +857,23 @@ export function Counter({
                   {retry ? (busy ? 'Saving…' : 'Retry save') : english ? 'Confirm' : t('Save')}
                 </button>
               </>
-            ) : (
+            ) : result.resume?.receipt ? (
+              <button className="action" onClick={cancelReview}>
+                {t('Back')} · {result.resume.title}
+              </button>
+            ) : result.saved ? (
               <>
-                <button
-                  className="action"
-                  onClick={() =>
-                    open(result.saved && result.action?.type === 'sale' ? 'bill' : page)
-                  }
-                >
-                  {result.saved && result.action?.type === 'sale' ? t('Next customer') : t('Done')}
+                <button className="action" onClick={() => open('bill')}>
+                  {t('Next customer')}
                 </button>
-                {jump && jumpLabel ? (
-                  <button className="alt" onClick={() => open(jump, undefined, result.period)}>
-                    {t(jumpLabel)}
-                  </button>
-                ) : (
-                  result.saved && (
-                    <button className="alt" onClick={() => open('activity')}>
-                      {t('History')}
-                    </button>
-                  )
-                )}
+                <button className="alt" onClick={() => open('activity')}>
+                  {t('History')}
+                </button>
               </>
+            ) : shortcut && (
+              <button className="action" onClick={() => open(shortcut, undefined, result.period)}>
+                {t(shortcut === 'orders' ? 'Orders' : 'Missing items')}
+              </button>
             )}
           </div>
         )}
