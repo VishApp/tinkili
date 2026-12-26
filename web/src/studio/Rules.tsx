@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Icon } from './Art'
+import { Icon } from '../shared/Art'
 
 type Rule = {
   id: string
