@@ -3,191 +3,20 @@
 import json
 import math
 import re
-import struct
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-import httpx
+from app.assistant import questions, sarvam
+from app.assistant.lexicon import LABELS, TOPICS
+from app.assistant.words import remove_label
+from app.orders import questions as order_questions
+from app.platform import activity
+from app.reports.item_sales import sold_query
 
-from . import activity, questions, usage
-from .item_sales import sold_query
-from .lexicon import LABELS, TOPICS
-from .words import remove_label
-
-Charge = Callable[[int], None]
-DIRECT = frozenset("bn en gu hi kn ml mr od pa ta te".split())
-LANGUAGES = DIRECT | frozenset("as brx doi kok ks mai mni ne sa sat sd ur".split())
 _CLARIFY = "Please give the product and quantity, or ask a shop question."
-_OFFLINE = "Sarvam is unavailable. Try typing a short command or use the shop controls."
-
-
-def _code(lang: str) -> str:
-    code = lang.lower().replace("_", "-").split("-")[0]
-    code = {"or": "od", "hinglish": "hi"}.get(code, code)
-    if code not in LANGUAGES:
-        raise ValueError("Choose a supported language.")
-    return code + "-IN"
-
-
-_SCRIPTS = {
-    "ml": "MALAYALAM",
-    "hi": "DEVANAGARI",
-    "mr": "DEVANAGARI",
-    "gu": "GUJARATI",
-    "bn": "BENGALI",
-    "ta": "TAMIL",
-    "te": "TELUGU",
-    "kn": "KANNADA",
-    "pa": "GURMUKHI",
-    "od": "ORIYA",
-}
-
-
-def matches_script(text, lang):
-    script = _SCRIPTS.get(_code(lang).split("-")[0])
-    return not script or any(
-        c.isalpha() and unicodedata.name(c, "").startswith(script) for c in text
-    )
-
-
-def _post(path: str, key: str, charge: Charge, paise: int, **kwargs) -> dict:
-    if not key:
-        raise ValueError(_OFFLINE)
-    with usage.measure(path, kwargs) as meter:
-        charge(paise)
-        activity.provider(paise)
-        try:
-            response = httpx.post(
-                "https://api.sarvam.ai/" + path,
-                headers={"api-subscription-key": key},
-                timeout=20,
-                **kwargs,
-            )
-            response.raise_for_status()
-            data = response.json()
-            if isinstance(data, dict):
-                meter.success(data)
-                return data
-        except (httpx.HTTPError, ValueError, UnicodeError):
-            pass
-        raise ValueError(_OFFLINE)
-
-
-def _wav(audio: bytes) -> tuple[bytes, int]:
-    error = "Record up to 30 seconds of 16 kHz mono 16-bit PCM WAV audio."
-    if not 44 < len(audio) <= 1_000_000 or audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
-        raise ValueError(error)
-    if struct.unpack_from("<I", audio, 4)[0] != len(audio) - 8:
-        raise ValueError(error)
-    fmt = struct.pack("<HHIIHH", 1, 1, 16000, 32000, 2, 16)
-    pos, valid_format, pcm = 12, False, None
-    while pos + 8 <= len(audio):
-        tag, size = struct.unpack_from("<4sI", audio, pos)
-        pos += 8
-        if pos + size > len(audio):
-            raise ValueError(error)
-        if tag == b"fmt ":
-            if valid_format or size < 16 or audio[pos : pos + 16] != fmt:
-                raise ValueError(error)
-            valid_format = True
-        if tag == b"data":
-            if not valid_format or pcm is not None or not 0 < size <= 960_000 or size % 2:
-                raise ValueError(error)
-            pcm = audio[pos : pos + size]
-        pos += size + (size % 2)
-    if pcm is None or pos != len(audio):
-        raise ValueError(error)
-    # Send only the validated PCM. Ancillary RIFF chunks can contain private metadata.
-    header = struct.pack(
-        "<4sI8sI16s4sI", b"RIFF", 36 + len(pcm), b"WAVEfmt ", 16, fmt, b"data", len(pcm)
-    )
-    return header + pcm, math.ceil(len(pcm) / 32000)
-
-
-def recognize(audio: bytes, lang: str, key: str, charge: Charge) -> tuple[str, str | None]:
-    clip, seconds = _wav(audio)
-    requested = "unknown" if lang.lower() == "auto" else _code(lang)
-    data = _post(
-        "speech-to-text",
-        key,
-        charge,
-        math.ceil(seconds * 49 / 60),
-        files={"file": ("clip.wav", clip, "audio/wav")},
-        data={"model": "saaras:v4", "mode": "transcribe", "language_code": requested},
-    )
-    transcript = data.get("transcript")
-    if not isinstance(transcript, str) or not transcript.strip():
-        raise ValueError("No clear speech. Try again or type the command.")
-    detected = data.get("language_code")
-    code = None if requested == "unknown" else requested
-    if isinstance(detected, str) and detected:
-        try:
-            code = _code(detected)
-        except ValueError:
-            pass
-    return transcript.strip(), code
-
-
-def transcribe(audio: bytes, lang: str, key: str, charge: Charge) -> str:
-    text, _ = recognize(audio, lang, key, charge)
-    return text
-
-
-def _digits(text: str) -> str:
-    return "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
-
-
-def _numbers(text: str) -> list[str]:
-    return re.findall(r"\d+(?:\.\d+)?", _digits(text))
-
-
-def translate(text: str, source: str, target: str, key: str, charge: Charge) -> str:
-    src, dst = _code(source), _code(target)
-    if src == dst or not text.strip():
-        return text
-    protected = {}
-
-    def mask(match):
-        marker = f"[[{1001 + len(protected)}]]"
-        if marker in text:
-            raise ValueError("Please re-enter the numbers without brackets.")
-        protected[marker] = match[0]
-        return marker
-
-    masked = re.sub(
-        r"(?:₹|\bRs\.?|\bINR) *\d+(?:,\d+)*(?:\.\d+)?|\b[A-Z]+-?\d+\b|\b\d{8,}\b", mask, text
-    )
-    if max(len(text), len(masked)) > 2000:
-        raise ValueError("Translate a shorter message.")
-    data = _post(
-        "translate",
-        key,
-        charge,
-        math.ceil(len(masked) / 5),
-        json={
-            "model": "sarvam-translate:v1",
-            "input": masked,
-            "source_language_code": src,
-            "target_language_code": dst,
-            "numerals_format": "international",
-        },
-    )
-    result = data.get("translated_text")
-    if not isinstance(result, str) or not result.strip() or len(result) > 4000:
-        raise ValueError(_OFFLINE)
-    for marker, value in protected.items():
-        if result.count(marker) != 1:
-            raise ValueError("Check the original amount or code.")
-        result = result.replace(marker, value)
-    if _numbers(text) != _numbers(result):
-        raise ValueError(
-            "Numbers changed in translation. Please re-enter the details using digits."
-        )
-    return result.strip()
 
 
 class _Unclear(Exception):
@@ -210,8 +39,8 @@ _UNITS = r"packets?|pkts?|packs?|bottles?|pieces?|pcs?|loaves|loaf|boxes|box|uni
 _SIZE = r"\d+(?:\.\d+)?(?:ml|kg|g|l)\b"
 
 
-def _normalize(text: str) -> str:
-    text = _digits(unicodedata.normalize("NFC", text)).lower().replace("’", "'")
+def normalize(text: str) -> str:
+    text = sarvam.digits(unicodedata.normalize("NFC", text)).lower().replace("’", "'")
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
     text = re.sub(r"\b(\w+)-(litres?|liters?|[mk]?[lg])\b", r"\1 \2", text)
     # In "udhaar likh do", do is a verb, not the quantity two.
@@ -306,21 +135,21 @@ for source, labels in LABELS.items():
         _SYNONYMS[key].append(labels[index])
 
 _LABEL_QUERIES = {
-    _normalize(label): topic
+    normalize(label): topic
     for row in LABELS.values()
     for label, topic in zip(row[3:], TOPICS, strict=True)
 }
 
 
-class _Catalog:
+class Catalog:
     def __init__(self, products: list[dict], accounts: list[dict]):
         self.products = products
         self.names = defaultdict(set)
         self.accounts = accounts
         for product in products:
-            name = _normalize(product["name"])
+            name = normalize(product["name"])
             for alias in (name, *product.get("aliases", []), *_SYNONYMS.get(name, [])):
-                label = _normalize(alias)
+                label = normalize(alias)
                 if not label:
                     continue
                 self.names[label].add(product["id"])
@@ -332,7 +161,7 @@ class _Catalog:
                 self.names[product["barcode"]].add(product["id"])
 
     def item(self, label: str) -> str | None:
-        name = _normalize(label).strip(" ,")
+        name = normalize(label).strip(" ,")
         ids = self.names.get(name)
         if not ids:
             return None
@@ -359,12 +188,12 @@ class _Catalog:
         return matches[0]["id"] if matches else label.title()
 
 
-def _amount(value: str) -> int | float:
+def parse_amount(value: str) -> int | float:
     value = Decimal(value)
     return int(value) if value == int(value) else float(value)
 
 
-def _line(text: str, cat: _Catalog, *, change=False) -> dict | None:
+def _line(text: str, cat: Catalog, *, change=False) -> dict | None:
     text = text.strip(" ,.")
     if mass := re.fullmatch(r"(\d+)(kg|l|g|ml) (.+)", text):
         item = cat.item(mass[3])
@@ -409,7 +238,7 @@ def _line(text: str, cat: _Catalog, *, change=False) -> dict | None:
     return {"item": item, "qty": int(qty)}
 
 
-def _sale(text: str, cat: _Catalog) -> dict | None:
+def _sale(text: str, cat: Catalog) -> dict | None:
     action = {"type": "sale"}
     if match := re.search(r"[, .]+due(?: on)? (.+)$", text):
         action["due"] = _date(match[1])
@@ -421,7 +250,7 @@ def _sale(text: str, cat: _Catalog) -> dict | None:
         text,
     )
     if match:
-        action.update(paid=_amount(match[1]), method=match[2])
+        action.update(paid=parse_amount(match[1]), method=match[2])
         text = text[: match.start()]
     elif match := re.search(
         r"[, .]+(?:(?:by|on|in|via|through) )?(cash|upi|credit)(?: pe| par)?$", text
@@ -473,14 +302,14 @@ def _sale(text: str, cat: _Catalog) -> dict | None:
     return {**action, "items": items}
 
 
-def _accounts(text: str, cat: _Catalog) -> dict | None:
+def _accounts(text: str, cat: Catalog) -> dict | None:
     if match := re.fullmatch(
         rf"(.+?) (?:asked for|requested|wants?) {_MONEY} (?:of |in )?credit", text
     ):
         return {
             "type": "credit_request",
             "customer": cat.account(match[1], "customer"),
-            "amount": _amount(match[2]),
+            "amount": parse_amount(match[2]),
         }
     if match := re.fullmatch(
         r"(.+?) (?:will pay|promised to pay|promises to pay)(?: the rest)?(?: by| on)? (.+)", text
@@ -505,7 +334,7 @@ def _accounts(text: str, cat: _Catalog) -> dict | None:
         return {
             "type": "payment",
             "customer": cat.account(name, kind),
-            "amount": _amount(amount),
+            "amount": parse_amount(amount),
             "method": mode or "cash",
         }
     elif match := re.fullmatch(rf"(?:received|collected|got|payment of) {_MONEY} from (.+)", text):
@@ -520,13 +349,13 @@ def _accounts(text: str, cat: _Catalog) -> dict | None:
         return None
     if re.search(r"\d|[,₹]|\b(?:sold|sale|took|bought|will|not|never|did|if|was|has|paid)\b", name):
         return None
-    result = {"type": "payment", kind: cat.account(name, kind), "amount": _amount(amount)}
+    result = {"type": "payment", kind: cat.account(name, kind), "amount": parse_amount(amount)}
     if method:
         result["method"] = method[1]
     return result
 
 
-def _inventory(text: str, cat: _Catalog) -> dict | None:
+def _inventory(text: str, cat: Catalog) -> dict | None:
     match = re.fullmatch(
         r"(?:someone |customer |a customer |people |they )?(?:asked for|requested|request|i need|wanted|looking for) (.+)",
         text,
@@ -556,7 +385,7 @@ def _inventory(text: str, cat: _Catalog) -> dict | None:
         text,
     ):
         if re.search(r"price|₹|\brs\b|rupees", text) and (item := cat.item(match[1])):
-            return {"type": "product", "item": item, "price": _amount(match[2])}
+            return {"type": "product", "item": item, "price": parse_amount(match[2])}
     if match := re.fullmatch(
         r"(?:(?:i )?counted |set (?:the )?stock (?:of )?|stock count )(.+)", text
     ):
@@ -573,7 +402,7 @@ def _inventory(text: str, cat: _Catalog) -> dict | None:
         if cost := re.search(
             rf"[, ]+(?:at|cost|for|@) *{_MONEY}(?: each| per (?:{_UNITS}))?$", body
         ):
-            details["cost"] = _amount(cost[1])
+            details["cost"] = parse_amount(cost[1])
             body = body[: cost.start()]
         if supplier := re.search(r"[, ]+from (.+)$", body):
             details["supplier"] = cat.account(supplier[1], "supplier")
@@ -601,8 +430,8 @@ _TOPICS = {
 }
 
 
-def _query_item(text: str, cat: _Catalog) -> str | None:
-    text = _normalize(text)
+def _query_item(text: str, cat: Catalog) -> str | None:
+    text = normalize(text)
     matches = set()
     remainder = text
     for label in sorted(cat.names, key=len, reverse=True):
@@ -618,7 +447,21 @@ def _query_item(text: str, cat: _Catalog) -> str | None:
     return next(iter(matches), None)
 
 
-def _monthly_restock(raw: str, text: str, cat: _Catalog) -> dict | None:
+def order_query(text, products, accounts, context):
+    text = questions.clean(text)
+    result = order_questions.select(text, context)
+    if not result or result["type"] == "clarify":
+        return result
+    try:
+        item = _query_item(text, Catalog(products, accounts))
+    except _Unclear:
+        return questions.clarify(order_questions.GUIDE)
+    if item or any(remove_label(text, a["name"].casefold())[1] for a in accounts):
+        return questions.clarify(order_questions.GUIDE)
+    return result
+
+
+def _monthly_restock(raw: str, text: str, cat: Catalog) -> dict | None:
     if not re.search(
         r"\b(?:30[ -]?days?|(?:next|coming|upcoming) month|monthly|30 din|agle mahine)\b"
         r"|(?:30|तीस) दिन|अगले महीन|(?:30|മുപ്പത്) ദിവസ|അടുത്ത മാസ",
@@ -641,7 +484,7 @@ def _monthly_restock(raw: str, text: str, cat: _Catalog) -> dict | None:
     return result
 
 
-def _query(text: str, cat: _Catalog) -> dict | None:
+def _query(text: str, cat: Catalog) -> dict | None:
     if item := cat.item(text):
         return {"type": "query", "topic": "stock", "item": item}
     if text in _LABEL_QUERIES:
@@ -695,7 +538,7 @@ def _query(text: str, cat: _Catalog) -> dict | None:
     return result
 
 
-def _question(text: str) -> bool:
+def is_question(text: str) -> bool:
     return bool(
         questions.interrogative(text)
         or re.search(r"[?？؟]", text)
@@ -715,7 +558,7 @@ def _question(text: str) -> bool:
 
 def _sales_question(raw: str, read_only: bool) -> dict | None:
     # Check the spoken words before normalization turns Hindi "do" into the digit 2.
-    text = _digits(unicodedata.normalize("NFC", raw)).casefold().replace("’", "'")
+    text = sarvam.digits(unicodedata.normalize("NFC", raw)).casefold().replace("’", "'")
     text = " ".join(re.sub(r"[,.?!।:;]", " ", text).split())
     words = set(text.split())
     today = words.intersection(
@@ -774,9 +617,9 @@ def _sales_question(raw: str, read_only: bool) -> dict | None:
     return result
 
 
-def _parse(text: str, cat: _Catalog, *, read_only=False) -> dict | None:
-    normalized = _normalize(text)
-    if report := questions.local(_digits(text), cat, read_only, _query_item):
+def _parse(text: str, cat: Catalog, *, read_only=False) -> dict | None:
+    normalized = normalize(text)
+    if report := questions.local(sarvam.digits(text), cat, read_only, _query_item):
         return report
     if restock := _monthly_restock(text, normalized, cat):
         return restock
@@ -881,7 +724,7 @@ delivery, product = new item (name and price) or edit exact item. Only return qu
 """ + json.dumps(_FIELDS)
 
 
-def _validate(action: dict, cat: _Catalog, text: str) -> dict:
+def _validate(action: dict, cat: Catalog, text: str) -> dict:
     kind = action["type"]
     if kind == "clarify":
         raise _Unclear(_CLARIFY)
@@ -943,8 +786,8 @@ def _validate(action: dict, cat: _Catalog, text: str) -> dict:
         and not action.get("customer")
     ):
         raise _Unclear("Who should the credit go to?")
-    wording = _normalize(text)
-    numbers = Counter(Decimal(n) for n in _numbers(re.sub(_SIZE, "", wording)))
+    wording = normalize(text)
+    numbers = Counter(Decimal(n) for n in sarvam.numbers(re.sub(_SIZE, "", wording)))
     values = [v for k, v in action.items() if k in _MONEY_FIELDS or k == "qty"]
     values.extend(line["qty"] for line in action.get("items", []))
     extracted = Counter(Decimal(str(v)) for v in values if v)
@@ -983,11 +826,13 @@ def product_followup(text, context, products):
     if not match or context.kind in {"bills", "out"}:
         return None
     try:
-        item = _Catalog(products, []).item(match[1])
+        item = Catalog(products, []).item(match[1])
     except _Unclear as exc:
         return questions.clarify(str(exc))
     if not item:
         return None
+    if context.kind in order_questions.TOPICS:
+        return questions.clarify(order_questions.GUIDE)
     topic = context.kind
     if context.metric == "profit":
         topic = "profit"
@@ -1013,14 +858,14 @@ def _report(raw, cat, text):
         raise _Unclear(questions.GUIDE)
     if raw.get("view", "auto") not in ("auto", "trend", "compare", "breakdown"):
         raise _Unclear(questions.GUIDE)
-    if not questions.matches_window(questions.clean(_normalize(text)), raw):
+    if not questions.matches_window(questions.clean(normalize(text)), raw):
         raise _Unclear(questions.WINDOW)
     if raw.get("item") == "ALL":
         del raw["item"]
     if "item" in raw:
         if topic not in questions.PRODUCT or not isinstance(raw["item"], str):
             raise _Unclear(questions.PACK)
-        if not remove_label(_normalize(text), _normalize(raw["item"]))[1]:
+        if not remove_label(normalize(text), normalize(raw["item"]))[1]:
             raise _Unclear(questions.PACK)
         raw["item"] = cat.item(raw["item"])
         if not raw["item"]:
@@ -1043,8 +888,8 @@ def _report(raw, cat, text):
     return raw
 
 
-def _model(text: str, cat: _Catalog, key: str, charge: Charge, read_only=False) -> dict:
-    words = set(_normalize(text).split())
+def _model(text: str, cat: Catalog, key: str, charge: sarvam.Charge, read_only=False) -> dict:
+    words = set(normalize(text).split())
 
     def score(p):
         keys = " ".join([p["name"], *p.get("aliases", [])]).casefold().split()
@@ -1085,7 +930,7 @@ def _model(text: str, cat: _Catalog, key: str, charge: Charge, read_only=False) 
         (len(json.dumps(payload, ensure_ascii=False).encode()) + 256) / 1000
         + payload["max_tokens"] / 400
     )
-    data = _post("v2/chat/completions", key, charge, budget, json=payload)
+    data = sarvam.post("v2/chat/completions", key, charge, budget, json=payload)
     try:
         choice = data["choices"][0]
         if choice.get("finish_reason", "stop") != "stop":
@@ -1110,17 +955,17 @@ def interpret(
     products: list[dict],
     accounts: list[dict],
     key: str,
-    charge: Charge,
+    charge: sarvam.Charge,
     *,
     report_resolver=None,
     force_report=False,
 ) -> dict:
-    code = _code(lang)
+    code = sarvam.language_code(lang)
     if not text.strip() or len(text) > 2000:
         raise ValueError("Enter a short shop command.")
-    cat = _Catalog(products, accounts)
+    cat = Catalog(products, accounts)
     try:
-        read_only = _question(text)
+        read_only = is_question(text)
 
         def resolve():
             return report_resolver(lambda: _model(text, cat, key, charge, True))
@@ -1146,9 +991,9 @@ def interpret(
             return resolve()
         if not key:
             raise _Unclear(_CLARIFY)
-        if code.split("-")[0] not in DIRECT:
-            text = translate(text, code, "en", key, charge)
-            read_only = read_only or _question(text)
+        if code.split("-")[0] not in sarvam.DIRECT:
+            text = sarvam.translate(text, code, "en", key, charge)
+            read_only = read_only or is_question(text)
             local = _parse(text, cat, read_only=read_only)
             if local:
                 return local
