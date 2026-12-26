@@ -24,9 +24,12 @@ from app.assistant import (
     product_guide,
     receipt_text,
     receiving,
+    retrieval,
     routing,
     sarvam,
+    semantics,
     spoken,
+    turn,
 )
 from app.assistant.reports import report_for
 from app.assistant.schemas import Plan
@@ -36,6 +39,7 @@ from app.orders import lifecycle as orders
 from app.platform import activity, auth, invites, store
 from app.reports import balances, stock_language
 from app.shop import photos
+from app.shop.demo_catalogue import hydrate_demo_labels
 from app.shop.domain import IST, RuleError, requested_item, rs, start, view
 from app.shop.locations import store_name
 from app.shop.transactions import bill_question, combine, execute
@@ -189,6 +193,7 @@ def read(user, day):
         if s is None:
             s = start(user.demo, day, user.store_key)
         if user.demo:
+            hydrate_demo_labels(s)
             orders.expire(s, now())
         return s, s
 
@@ -202,6 +207,16 @@ def stale():
 def translate_plan(p, lang, user, reply_lang=None, render=None):
     activity.result(p["kind"])
     display = _translate_plan(p, lang, user)
+    if display.get("kind") == "guide" and display.get("lines"):
+        field = display.get("field")
+        numeric = field in ("qty", "price")
+        value = {"type": "number" if numeric else "text", "label": display["lines"][0]}
+        if numeric:
+            value.update(min=0 if field == "qty" else 0.01, step=1 if field == "qty" else 0.01)
+        spec = display.get("form") or {"facts": [], "fields": [value]}
+        display = {**display, "form": {**spec, "fields": [
+            {**entry, "label": display["lines"][0]} for entry in spec["fields"]
+        ]}}
     voice = display
     target = reply_lang or lang
     if sarvam.language_code(target) != sarvam.language_code(lang):
@@ -332,7 +347,7 @@ def current_receipt(s, user, b, day):
     return {**row["action"], "full": True} if row.get("full") else row["action"]
 
 
-def issue_plan(user, b, day, action, response, *, full=False, candidate=None):
+def issue_plan(user, b, day, action, response, *, full=False, candidate=None, sample=None):
     receipt = secrets.token_urlsafe(24) if action and action["type"] == "receive" else None
 
     def stage(state):
@@ -344,6 +359,8 @@ def issue_plan(user, b, day, action, response, *, full=False, candidate=None):
             return state, response
         row = dict(token=response.get("token"), action=action, day=day,
                    revision=b.revision, expires=int(time.time()) + 600)
+        if sample:
+            row["learning"] = sample
         if candidate:
             row["phrase"] = candidate
         if receipt:
@@ -388,9 +405,20 @@ def plan(b: Plan, user: Merchant):
             interpreter = routing.CounterInterpreter(
                 b, public["products"], s, user, key, charging(user)
             )
-            command = None if b.reconsider else routing.command(
-                b, public, day, previous, interpreter.resolve
-            )
+            if semantics.enabled(key):
+                command = turn.interpret(interpreter, s, day, previous, app.state.db)
+                if command.get("kind") == "navigate":
+                    if not user.demo:
+                        raise ValueError("Order management is unavailable for this account.")
+                    return dict(kind="answer", destination="orders", title="Orders", lines=[])
+                if command.get("kind"):
+                    return translate_plan(command, b.lang, user, b.replyLang)
+                if command["type"] == "product" and not command.get("item"):
+                    guided = command
+            else:
+                command = None if b.reconsider else routing.command(
+                    b, public, day, previous, interpreter.resolve
+                )
             activity.route(interpreter.route or "local")
             if command and command["type"] == "discard_receipt":
                 activity.intent("receive")
@@ -414,7 +442,7 @@ def plan(b: Plan, user: Merchant):
             order = None if b.reconsider or command else language.order_query(
                 normalized, public["products"], public["accounts"], b.context
             )
-            guided = None if order or command else guide_for(b.lang)
+            guided = guided if command else None if order else guide_for(b.lang)
             if guided and "kind" in guided:
                 activity.intent("product")
                 activity.route("local")
@@ -466,7 +494,7 @@ def plan(b: Plan, user: Merchant):
         title, lines = execute(deepcopy(s), a, day, user.demo)
         if a["type"] == "product" and a.get("photo"):
             photos.validate(app.state.db, user.shop_id, a["photo"])
-    except (RuleError, ValueError) as exc:
+    except (RuleError, ValueError, language._Unclear) as exc:
         return translate_plan(
             dict(kind="clarify", title="Check the details", lines=[str(exc)]),
             b.lang,
@@ -497,7 +525,8 @@ def plan(b: Plan, user: Merchant):
         review["route"] = interpreter.route
         activity.route(interpreter.route)
         candidate = interpreter.candidate
-    return issue_plan(user, b, day, a, review, full=full, candidate=candidate)
+    sample = getattr(interpreter, "sample", None) if b.text else None
+    return issue_plan(user, b, day, a, review, full=full, candidate=candidate, sample=sample)
 
 
 @app.post("/api/discard")
@@ -538,6 +567,8 @@ def confirm(b: Confirm, user: Merchant):
             title, lines = execute(s, row["action"], day, user.demo)
         except RuleError:
             stale()
+        if sample := row.get("learning"):
+            retrieval.train(s, sample, time.time())
         if phrase := row.get("phrase"):
             patterns.save(s, phrase, row["action"]["type"], time.time())
             s["undo"]["phrases"] = {phrase: None}
