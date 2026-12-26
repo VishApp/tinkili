@@ -1,26 +1,7 @@
 import { useState, type CSSProperties } from 'react'
-import { money, type Period, type Plan } from './model'
-import { useWords } from './ui'
+import { money, type ReportInsight, type Series, type Plan } from '../shared/model'
+import { useWords } from '../shared/ui'
 import './report-visual.css'
-
-type Series = { label: string; value: number | null }[]
-type Daily = {
-  kind: 'sales'
-  period: Period
-  metric?: 'profit'
-  revenue: number
-  profit: number
-  profitKnown: boolean
-}
-type Units = {
-  kind: 'units'
-  period: Period
-  item: string
-  product: string
-  unit: string
-  sold: number
-}
-export type ReportInsight = { series: Series } & (Daily | Units | { kind: 'restock'; days: 7 | 30 })
 
 const maximum = (series: Series) =>
   series.reduce((max, point) => Math.max(max, point.value ?? 0), 0)
@@ -54,7 +35,7 @@ function Breakdown({ series, estimate }: { series: Series; estimate: boolean }) 
   )
 }
 
-function Trend({ data }: { data: (Daily | Units) & { series: Series } }) {
+function Trend({ data }: { data: Exclude<ReportInsight, { kind: 'restock' }> }) {
   const { t, locale, english } = useWords()
   const { series } = data
   const last = series.length - 1
