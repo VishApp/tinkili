@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import activity, auth
+from app.platform import activity, auth
 
 router = APIRouter()
 User = Annotated[auth.Principal, Depends(auth.identify)]
