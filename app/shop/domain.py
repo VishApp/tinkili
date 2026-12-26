@@ -141,7 +141,7 @@ def daily():
 
 
 def start(demo, day, store_key="lakshmi"):
-    from .locations import STOCK
+    from app.shop.locations import STOCK
 
     s = dict(
         revision=0,
@@ -156,6 +156,7 @@ def start(demo, day, store_key="lakshmi"):
         applied=[],
         undo=None,
         orders={},
+        orderArchive={},
         orderRequests={},
     )
     if not demo:
