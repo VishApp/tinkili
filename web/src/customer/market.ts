@@ -2,8 +2,17 @@ import type { Line, Goods, Listing, Wanted } from '../shared/model'
 import { groceries } from '../shared/groceries.ts'
 
 export type Match = { shop: Listing; items: Wanted[]; total: number }
-export type Visit = { mode: 'basket' | 'tracking'; offer?: Match; draftKey?: string }
-export type Comparison = { items: Wanted[]; stores: Listing[] }
+export type Visit = {
+  mode: 'basket' | 'tracking'
+  offer?: Match
+  draftKey?: string
+  wording?: string
+}
+export type Comparison = {
+  items: Wanted[]
+  stores: Listing[]
+  wording?: Record<string, string>
+}
 
 export function identity(p: Goods | Wanted) {
   return JSON.stringify(['id' in p ? p.id : p.item, p.name, p.unit])
