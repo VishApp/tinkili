@@ -1,0 +1,180 @@
+.report-visual {
+  margin-block: 3px;
+  padding: 12px 14px;
+  background: var(--a-bed);
+  color: var(--a-ink);
+  border-radius: 16px;
+  font-size: 14px;
+  letter-spacing: -0.1px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.report-visual .report-amount {
+  font-weight: 680;
+}
+.report-breakdown strong {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--a-key);
+}
+.report-breakdown summary {
+  padding-block: 10px;
+  color: var(--a-key);
+  cursor: pointer;
+}
+.report-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 9px;
+  min-height: 27px;
+  padding-block: 2px;
+}
+.report-row .report-amount {
+  text-align: end;
+}
+.report-track {
+  background: var(--a-line);
+  height: 7px;
+  border-radius: 7px;
+}
+.report-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--a-fill);
+}
+.report-caption,
+.report-axis {
+  display: flex;
+  gap: 3px 12px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  color: var(--a-grey);
+}
+.report-caption {
+  font-weight: 560;
+  margin-bottom: 7px;
+}
+.report-caption .report-amount {
+  color: var(--a-key);
+  font-size: 17px;
+}
+.report-plot {
+  position: relative;
+  display: flex;
+  height: 81px;
+  background: linear-gradient(transparent 49%, var(--a-line) 49% 50%, transparent 50%);
+  border-bottom: 1px solid var(--a-line);
+}
+.report-plot > span {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: var(--report-bin);
+  position: relative;
+  color: color-mix(in srgb, var(--a-fill) 64%, var(--a-paper));
+}
+.report-plot i {
+  background: currentColor;
+  position: absolute;
+  bottom: var(--baseline);
+  width: min(60%, 28px);
+  border-radius: 5px 5px 0 0;
+}
+.report-plot .report-loss {
+  border-radius: 0 0 5px 5px;
+  background: var(--a-danger);
+}
+.report-plot .is-current {
+  background: var(--a-wash);
+  box-shadow: 0 2px var(--a-key);
+  border-radius: 7px 7px 0 0;
+  color: var(--a-fill);
+}
+.report-plot .report-gap {
+  width: min(72%, 10px);
+  height: 2px;
+  margin-bottom: 7px;
+  background: var(--a-grey);
+}
+.report-plot .report-zero {
+  height: 5px;
+  width: min(65%, 5px);
+  border: 1px solid var(--a-key);
+  background: var(--a-paper);
+  border-radius: 50%;
+}
+.report-plot input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+.report-plot input::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--report-bin);
+}
+.report-plot:focus-within {
+  outline: 2px solid var(--a-key);
+  outline-offset: 3px;
+}
+.report-axis {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.inventory-report table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.inventory-report :is(th, td) {
+  padding-block: 9px;
+  text-align: end;
+  font-weight: 550;
+}
+.inventory-report th:first-child {
+  text-align: start;
+  width: 48%;
+}
+.inventory-report tbody tr {
+  border-top: 1px solid var(--a-line);
+}
+.inventory-report :is(thead, small) {
+  color: var(--a-grey);
+  font-size: 13px;
+}
+.inventory-report strong {
+  padding: 3px 8px;
+  border-radius: 9px;
+  background: var(--a-wash);
+  color: var(--a-key);
+}
+.inventory-report summary {
+  padding-block: 12px 4px;
+  cursor: pointer;
+  color: var(--a-key);
+  font-weight: 650;
+}
+.inventory-report details div {
+  padding-block: 4px;
+}
+.remember-report {
+  margin-block: 8px;
+  font-size: 14px;
+}
+.remember-report small {
+  display: block;
+  color: var(--a-grey);
+  line-height: 1.45;
+}
+.remember-report .link,
+.rethink.link {
+  padding-inline: 0;
+  font-size: 14px;
+}
