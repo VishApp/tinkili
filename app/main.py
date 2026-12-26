@@ -1,5 +1,4 @@
 import json
-import logging
 import mimetypes
 import os
 import re
@@ -10,36 +9,26 @@ from copy import deepcopy
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from . import (
-    activity,
-    analysis_reports,
-    auth,
-    balances,
-    basket,
-    invites,
-    item_sales,
-    language,
-    learning,
-    orders,
-    photos,
-    product_guide,
-    questions,
-    spoken,
-    stock_language,
-    store,
-)
-from .answers import answer
-from .domain import IST, RuleError, requested_item, rs, start, view
-from .locations import store_name
-from .transactions import bill_question, combine, execute
+from app.assistant import language, learning, product_guide, routing, sarvam, spoken
+from app.assistant.reports import report_for
+from app.assistant.schemas import Plan
+from app.orders import api as order_api
+from app.orders import basket
+from app.orders import lifecycle as orders
+from app.platform import activity, auth, invites, store
+from app.reports import balances, stock_language
+from app.shop import photos
+from app.shop.domain import IST, RuleError, requested_item, rs, start, view
+from app.shop.locations import store_name
+from app.shop.transactions import bill_question, combine, execute
 
 DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
 User = Annotated[auth.Principal, Depends(auth.identify)]
@@ -79,7 +68,7 @@ app.state.clock = lambda: now()
 app.middleware("http")(activity.monitor)
 app.include_router(basket.router)
 app.include_router(invites.router)
-app.include_router(orders.router)
+app.include_router(order_api.router)
 app.include_router(spoken.router)
 
 
@@ -156,61 +145,6 @@ async def invalid(request, exc):
     )
 
 
-class ReportContext(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-    kind: Literal[
-        "units",
-        "sales",
-        "stock",
-        "restock",
-        "inventory",
-        "items_sold",
-        "top",
-        "slow",
-        "unsold",
-        "out",
-        "bills",
-        "profit",
-        "average_bill",
-        "margin",
-        "units_total",
-        "collected",
-        "credit",
-    ]
-    view: Literal["auto", "compare", "trend", "breakdown"] | None = None
-    metric: Literal["profit"] | None = None
-    period: Literal["day", "week", "month"]
-    item: str | None = Field(None, max_length=90)
-    scope: Literal["customer", "supplier", "pending"] | None = None
-    account: str | None = Field(None, pattern="^[0-9a-f]{32}$")
-    revision: int | None = Field(None, ge=0)
-
-    @model_validator(mode="after")
-    def check_scope(self):
-        if self.kind == "credit":
-            if self.item or self.view or self.metric or self.revision is None:
-                raise ValueError("Invalid balance context.")
-            if self.account and self.scope not in ("customer", "supplier"):
-                raise ValueError("Missing account scope.")
-        elif self.scope or self.account or self.revision is not None:
-            raise ValueError("Unexpected balance context.")
-        return self
-
-
-class Plan(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-    revision: int = Field(ge=0)
-    text: str | None = Field(None, max_length=2000)
-    action: dict | None = None
-    draft: dict | None = None
-    lang: str = Field("en-IN", max_length=12)
-    inputLang: str | None = Field(None, min_length=1, max_length=12)
-    replyLang: str | None = Field(None, min_length=1, max_length=12)
-    context: ReportContext | None = None
-    reconsider: bool = False
-    guide: product_guide.Guide | None = None
-
-
 class PickupPreview(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     revision: int = Field(ge=0)
@@ -260,8 +194,8 @@ def translate_plan(p, lang, user, reply_lang=None, render=None):
     display = _translate_plan(p, lang, user)
     voice = display
     target = reply_lang or lang
-    if language._code(target) != language._code(lang):
-        if not api_key() or language._code(target).split("-")[0] not in language.DIRECT:
+    if sarvam.language_code(target) != sarvam.language_code(lang):
+        if not api_key() or sarvam.language_code(target).split("-")[0] not in sarvam.DIRECT:
             return display
         voice = _translate_plan(render(target) if render else p, target, user)
     ticket = spoken.offer(voice, target, user, api_key()).get("speech")
@@ -275,13 +209,13 @@ def _translate_plan(p, lang, user):
         return p
     original = "\n".join([p["title"], *p["lines"]])
     try:
-        text = language.translate(original, "en", lang, api_key(), charging(user))
+        text = sarvam.translate(original, "en", lang, api_key(), charging(user))
         parts = text.splitlines()
         if (
             len(parts) == 1 + len(p["lines"])
-            and language.matches_script(text, lang)
+            and sarvam.matches_script(text, lang)
             and all(
-                x.strip() and language._numbers(x) == language._numbers(y)
+                x.strip() and sarvam.numbers(x) == sarvam.numbers(y)
                 for x, y in zip(parts, original.splitlines())
             )
         ):
@@ -333,7 +267,7 @@ def voice(user: User, audio: UploadFile = File(...), lang: str = Form("auto", ma
     if not api_key():
         raise HTTPException(503, "Voice isn’t configured. Type your command below.")
     try:
-        text, detected = language.recognize(
+        text, detected = sarvam.recognize(
             audio.file.read(1_000_000), lang, api_key(), charging(user)
         )
         activity.language(detected)
@@ -356,7 +290,7 @@ def pickup_preview(b: PickupPreview, user: Merchant):
         if b.lang == "hinglish":
             invitation = "Ab available hai! Kitne chahiye? Reply karein, hum aapke aane se pehle confirm karenge."
         elif b.lang != "en":
-            invitation = language.translate(invitation, "en", b.lang, api_key(), charging(user))
+            invitation = sarvam.translate(invitation, "en", b.lang, api_key(), charging(user))
         unit = "" if p["unit"] == "piece" else f" / {p['unit']}"
         return {"text": f"{p['name']} · {rs(p['price'])}{unit}\n{invitation}"}
     except ValueError as exc:
@@ -376,25 +310,6 @@ def remember(payload: Remember, user: Merchant):
     return {"saved": True}
 
 
-def report_for(shop, action, day, lang):
-    topic = action.get("topic")
-    if not isinstance(topic, str) or topic not in questions.TOPICS:
-        raise RuleError("Choose a shop report.")
-    if action.get("period", "day") not in ("day", "week", "month", "yesterday"):
-        raise RuleError(questions.WINDOW)
-    if action.get("view", "auto") not in ("auto", "compare", "trend", "breakdown"):
-        raise RuleError("Choose a report view.")
-    if action.get("item") and topic not in questions.PRODUCT:
-        raise RuleError(questions.SCOPE)
-    if derived := analysis_reports.render(shop, action, day):
-        return derived
-    if topic == "units":
-        return item_sales.units_answer(shop, action, day)
-    if topic == "advice":
-        return item_sales.advice(view(shop, day), lang)
-    return answer(shop, action, day, lang)
-
-
 @app.post("/api/plan")
 def plan(b: Plan, user: Merchant):
     if (b.text is None) == (b.action is None) or (
@@ -409,19 +324,16 @@ def plan(b: Plan, user: Merchant):
     if changed and (b.text is None or b.revision > s["revision"]):
         stale()
     try:
-        language._code(b.lang)
+        sarvam.language_code(b.lang)
         if b.replyLang:
-            language._code(b.replyLang)
+            sarvam.language_code(b.replyLang)
         activity.language(b.inputLang or b.lang)
         if b.context:
             activity.prior(b.context.kind)
+        key = api_key()
         if b.text is not None:
             public = view(s, day)
-            normalized = " ".join(language._digits(b.text).casefold().strip(" .?!।").split())
-            normalized = normalized.replace("thirty days", "30 days").replace(
-                "seven days", "7 days"
-            )
-            key = api_key()
+            normalized = routing.normalize(b.text)
 
             def credit_for(lang):
                 return balances.follow_up(b.text, b.context, s, lang)
@@ -436,66 +348,20 @@ def plan(b: Plan, user: Merchant):
             def guide_for(lang):
                 return product_guide.turn(b.text, b.guide, public["products"], lang)
 
-            guided = guide_for(b.lang)
+            order = None if b.reconsider else language.order_query(
+                normalized, public["products"], public["accounts"], b.context
+            )
+            guided = None if order else guide_for(b.lang)
             if guided and "kind" in guided:
                 activity.intent("product")
                 activity.route("local")
                 return translate_plan(guided, b.lang, user, b.replyLang, guide_for)
-            cached = None
-            if (
-                not guided
-                and not questions.has_credit_words(normalized)
-                and key
-                and not b.reconsider
-                and (questions.complex_request(normalized) or language._question(b.text))
-            ):
-                try:
-                    cached = learning.lookup(app.state.db, user.shop_id, normalized, key)
-                except Exception:
-                    logging.warning("Question memory lookup unavailable")
-                if cached:
-                    route = "remembered"
-
-            def resolve(model):
-                nonlocal route
-                route = "model"
-                activity.route(route)
-                return model()
-
-            if (
-                not guided
-                and not cached
-                and not b.reconsider
-                and item_sales.wants_advice(normalized)
-            ):
-                activity.intent("advice")
-                return translate_plan(
-                    item_sales.advice(public, b.lang),
-                    b.lang,
-                    user,
-                    b.replyLang,
-                    lambda lang: item_sales.advice(public, lang),
+            if order or guided:
+                action, route = order or guided, "local"
+            else:
+                action, route = routing.select(
+                    b, normalized, public, app.state.db, user.shop_id, key, charging(user)
                 )
-            follow = None
-            if b.context and b.context.kind != "credit" and not guided and not b.reconsider:
-                follow = item_sales.follow_up(normalized, b.context)
-                if not follow:
-                    follow = language.product_followup(normalized, b.context, public["products"])
-            action = (
-                guided
-                or cached
-                or follow
-                or language.interpret(
-                    b.text,
-                    b.inputLang or b.lang,
-                    public["products"],
-                    public["accounts"],
-                    key,
-                    charging(user),
-                    report_resolver=resolve if key else None,
-                    force_report=b.reconsider,
-                )
-            )
             if changed and action.get("type") != "query":
                 stale()
             adding = bool(re.match(r"^(?:(?:please|pls|kindly) )?add[ :]", b.text.strip(), re.I))
@@ -512,21 +378,10 @@ def plan(b: Plan, user: Merchant):
                 return stock_language.localize(report, lang, s, a, day)
 
             result = report_in(b.lang)
-            if b.text and api_key():
-                result["route"] = route or "local"
-                activity.route(result["route"])
-                if route == "model" and not re.search(
-                    r"\b(?:it|that|those|them|same|these)\b|^(?:and |what about |how about )",
-                    normalized,
-                ):
-                    try:
-                        rule = learning.suggest(
-                            app.state.db, user.shop_id, normalized, key, a, b.inputLang or b.lang
-                        )
-                        if rule:
-                            result["suggestion"] = rule
-                    except Exception:
-                        logging.warning("Could not save a question suggestion")
+            if b.text and key:
+                routing.record_report(
+                    result, route, b, normalized, a, app.state.db, user.shop_id, key
+                )
             return translate_plan(result, b.lang, user, b.replyLang, report_in)
         if a["type"] == "clarify":
             raise RuleError(
@@ -556,7 +411,7 @@ def plan(b: Plan, user: Merchant):
         review = translate_plan(review_in(b.lang), b.lang, user, b.replyLang, review_in)
     elif a["type"] == "payment":
         activity.result("review")
-        review = balances.payment_review(review, s, language._code(b.lang).split("-")[0])
+        review = balances.payment_review(review, s, sarvam.language_code(b.lang).split("-")[0])
     else:
         review = translate_plan(review, b.lang, user, b.replyLang)
 
