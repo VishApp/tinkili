@@ -2,8 +2,9 @@ from copy import deepcopy
 
 import pytest
 
-from app import domain, language
-from app.answers import answer
+from app.assistant import language
+from app.reports.answers import answer
+from app.shop import domain
 
 DAY = "2027-01-03"
 
