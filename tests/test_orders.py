@@ -6,8 +6,11 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app import auth, checkout, main, orders
-from app.domain import IST
+from app import main
+from app.orders import checkout
+from app.orders import lifecycle as orders
+from app.platform import auth
+from app.shop.domain import IST
 
 TODAY = datetime(2026, 12, 26, 15, 0, tzinfo=IST)
 BASKET = [{"item": "milk", "qty": 2}, {"item": "bread", "qty": 1}]
@@ -474,7 +477,7 @@ def test_shopper_basket_checks_current_availability_not_bare_inventory(client):
 
 
 def test_basket_hides_private_catalogue_and_rechecks_revision_after_parsing(client, monkeypatch):
-    from app import basket
+    from app.orders import basket
 
     def parse(text, code, products, accounts, key, charge):
         assert accounts == []
@@ -702,3 +705,77 @@ def test_followup_stock_is_scoped_but_general_sales_are_not(client):
     assert len(result["lines"]) == 1 and result["lines"][0].startswith("Milk")
     week = post(client, "/api/plan", {"revision": 0, "text": "How much did we sell this week?"})
     assert week["period"] == "week" and week["insight"]["kind"] == "sales"
+
+
+def test_order_questions_follow_the_event_date_and_leave_the_counter_alone(client, monkeypatch):
+    draft = {"type": "sale", "items": [{"item": "tea", "qty": 1}]}
+
+    def ask(text, context=None, **extra):
+        before = shop(client)
+        data = dict(text=text, revision=0, context=context, draft=draft, **extra)
+        result = post(client, "/api/plan", data)
+        assert result["kind"] == "answer" and result["tab"] == "orders", result
+        assert "token" not in result and "action" not in result
+        assert shop(client) == before
+        return result
+
+    key = create(client)
+    step(client, key, "accept")
+    pin = step(client, key, "pay")["orders"][0]["pin"]
+    assert ask("How many orders do I need to pack?")["title"] == "To pack · 1"
+    step(client, key, "pack")
+    assert ask("How many orders are we packing?")["title"] == "Being packed · 1"
+    assert ask("Today orders got packed.")["title"] == "Today · Orders packed · 0"
+    # The order was received before midnight, then packed and collected after midnight.
+    monkeypatch.setattr(main, "now", lambda: TODAY + timedelta(hours=10))
+    payload = body(client)
+    for _ in range(2):
+        post(client, f"{API}/{key}/ready", payload)
+    step(client, create(client), "cancel")
+    create(client)
+    result = ask("Today orders got packed.", {"kind": "sales", "period": "day"})
+    assert result["title"] == "Today · Orders packed · 1"
+    assert [r["value"] for r in result["chart"]["rows"]] == [2, 1, 0]
+    yesterday = ask("And yesterday?", result["context"])
+    assert yesterday["title"] == "Yesterday · Orders packed · 0"
+    assert ask("And picked up?", yesterday["context"])["title"] == "Yesterday · Picked up · 0"
+    assert ask("And picked up?", result["context"])["title"] == "Today · Picked up · 0"
+    assert ask("How many orders are ready for pickup?")["title"] == "Ready for pickup · 1"
+    assert ask("What’s ready now?")["title"] == "Ready for pickup · 1"
+    assert ask("How many orders are open?")["title"] == "Open orders now · 2"
+    step(client, key, "complete", pin=pin)
+    assert ask("How many orders are ready for pickup?")["title"] == "Ready for pickup · 0"
+    pickup = ask("Today's orders delivered.")
+    assert "Home deliveries aren’t recorded" in pickup["lines"][0]
+    assert pickup["title"] == "Today · Picked up · 1"
+    assert [r["value"] for r in pickup["chart"]["rows"]] == [2, 1, 1]
+    assert ask("How many were packed in the last 7 days?", pickup["context"])["title"] == (
+        "Last 7 days · Orders packed · 1"
+    )
+    assert ask("How many orders were placed this week?")["title"] == "Last 7 days · Orders received · 3"
+    assert ask("ഇന്ന് എത്ര ഓർഡറുകൾ പാക്ക് ചെയ്തു?", inputLang="ml-IN")["title"] == result["title"]
+    assert ask("आज कितने ऑर्डर पैक हुए?", lang="hi-IN")["title"] == "आज · पैक किए गए ऑर्डर · 1"
+    assert ask("How many orders were packed today?", lang="ml-IN")["title"] == "ഇന്ന് · പാക്ക് ചെയ്ത ഓർഡറുകൾ · 1"
+
+
+def test_order_reports_preserve_unsupported_filters_and_never_change_orders(client):
+    create(client)
+    before = board(client)
+    for text in (
+        "How many orders for Green Basket?",
+        "How many butter orders were received?",
+        "How many orders did Vijay place today?",
+        "How many orders have been returned?",
+        "What is the status of my order?",
+        "Mark all orders ready",
+        "How many orders were packed last year?",
+        "How many orders were packed today and yesterday?",
+        "How many pending orders yesterday?",
+        "What about milk?",
+    ):
+        result = post(client, "/api/plan", {
+            "revision": before["revision"], "text": text,
+            "context": {"kind": "order_packed", "period": "day"},
+        })
+        assert result["kind"] == "clarify" and "token" not in result, (text, result)
+    assert board(client) == before
