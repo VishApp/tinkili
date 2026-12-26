@@ -459,7 +459,14 @@ export function Counter({
       ? 'requests'
       : savedAction === 'pickup'
         ? 'today'
-        : result?.tab
+        : result?.context?.kind.startsWith('order_')
+          ? 'orders'
+          : result?.tab
+  const jumpLabel = jump === 'requests'
+    ? 'Missing items'
+    : jump === 'orders' && shop.demo
+      ? 'Orders'
+      : tabs.find(([id]) => id === jump)?.[2]
   return (
     <CounterContext.Provider value={ctx}>
       <div
@@ -782,13 +789,9 @@ export function Counter({
                 >
                   {result.saved && result.action?.type === 'sale' ? t('Next customer') : t('Done')}
                 </button>
-                {jump && (jump !== 'orders' || shop.demo) ? (
+                {jump && jumpLabel ? (
                   <button className="alt" onClick={() => open(jump, undefined, result.period)}>
-                    {jump === 'requests'
-                      ? t('Missing items')
-                      : jump === 'orders'
-                        ? t('Orders')
-                        : t(tabs.find(([id]) => id === jump)![2])}
+                    {t(jumpLabel)}
                   </button>
                 ) : (
                   result.saved && (
