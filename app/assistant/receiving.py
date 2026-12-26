@@ -46,15 +46,16 @@ def _local_words(text):
     return re.sub(r" (?:के|ke) (?=\d)", " ", text)
 
 
+_DISCARD = re.compile(
+    r"(?:please )?(?:no(?:,? thanks)?|(?:cancel|discard) "
+    r"(?:(?:the |this |that |my )?(?:delivery|receipt)|it|this|that)|"
+    r"(?:don't|do not) (?:add|save|record)(?: it| this| that| them)?(?: to (?:the )?stock)?)"
+    r"(?:,? please)?"
+)
+
+
 def cancelled(raw):
-    return product_guide._CANCEL.fullmatch(raw) or raw in {
-        "no",
-        "don't save",
-        "do not save",
-        "don't add it",
-        "discard it",
-        "cancel delivery",
-    }
+    return product_guide._CANCEL.fullmatch(raw) or _DISCARD.fullmatch(raw)
 
 
 def _supplier(label, cat):
