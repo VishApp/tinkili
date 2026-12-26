@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { localeOptions } from '../src/languages.ts'
-import { shopText } from '../src/shopText.ts'
+import { localeOptions } from '../src/shared/languages.ts'
+import { shopText } from '../src/shared/shopText.ts'
 
 const orderFilters = ['All', 'Active', 'Past']
 const labels = [
