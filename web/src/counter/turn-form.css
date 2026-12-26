@@ -1,0 +1,41 @@
+.turn-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 50px;
+  align-items: end;
+  margin-block: 16px;
+  gap: 12px 8px;
+}
+.turn-form p, .turn-form label { grid-column: 1 / -1; }
+.turn-form label {
+  display: grid;
+  gap: 12px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--a-ink);
+}
+.turn-form input {
+  font-size: 18px;
+  background: var(--a-bed);
+  color: var(--a-ink);
+  padding: 12px 14px;
+  min-width: 0;
+  height: 50px;
+  border: 1px solid var(--a-line);
+  border-radius: 16px;
+  width: calc(100% - 58px);
+}
+.turn-form input:focus { outline: 2px solid var(--a-key); }
+.turn-form button {
+  grid-column: 2;
+  grid-row: 1;
+  z-index: 1;
+  min-height: 50px;
+  color: var(--a-paper);
+  background: var(--a-key);
+  border-radius: 16px;
+  display: grid;
+  place-content: center;
+}
+.turn-form p ~ button { grid-row: 2; }
+.turn-form label { grid-row: 1; }
+.turn-form p ~ label { grid-row: 2; }
