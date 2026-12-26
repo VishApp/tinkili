@@ -186,7 +186,7 @@ export type Plan = {
   lines: string[]
   token?: string
   action?: Action
-  tab?: Tab | 'requests' | 'orders'
+  tab?: Tab | 'requests'
   period?: Period
 }
 export type Draft = { id: number; version: number; sale: Sale; text: string; pendingText?: string }
