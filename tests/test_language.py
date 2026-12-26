@@ -125,7 +125,7 @@ def test_counter_intents(parse, monkeypatch, text, expected):
         ("what expires this week?", {"topic": "expiry", "period": "week"}),
         ("what did people ask for?", {"topic": "requests"}),
         ("show my profit this week", {"topic": "profit", "period": "week"}),
-        ("Who still owes me?", {"topic": "credit"}),
+        ("Who still owes me?", {"topic": "credit", "scope": "customer"}),
         ("How much do I owe Ravi?", {"topic": "credit", "supplier": "ravi"}),
         ("How much does Asha owe?", {"topic": "credit", "customer": "asha"}),
         ("How much milk is left?", {"topic": "stock", "item": "milk"}),
