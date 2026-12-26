@@ -714,7 +714,9 @@ def test_order_questions_follow_the_event_date_and_leave_the_counter_alone(clien
         before = shop(client)
         data = dict(text=text, revision=0, context=context, draft=draft, **extra)
         result = post(client, "/api/plan", data)
-        assert result["kind"] == "answer" and result["tab"] == "orders", result
+        assert result["kind"] == "answer" and result["context"]["kind"].startswith("order_"), result
+        # Installed counters only recognise the original four tabs and missing-item requests.
+        assert "tab" not in result
         assert "token" not in result and "action" not in result
         assert shop(client) == before
         return result
