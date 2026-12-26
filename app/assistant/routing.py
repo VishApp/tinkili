@@ -30,7 +30,7 @@ class CounterInterpreter:
         self.route = None
         self.candidate = None
 
-    def resolve(self, allowed=("receive", "sale", "buy")):
+    def resolve(self, allowed=("receive", "sale", "buy"), *, clauses=None):
         turn = self.turn
         if turn.guide or turn.receipt or turn.reconsider:
             return None
@@ -41,7 +41,13 @@ class CounterInterpreter:
         ):
             return None
         binding = patterns.bind(
-            turn.text, self.products, self.user, self.key, turn.inputLang or turn.lang, "counter"
+            turn.text,
+            self.products,
+            self.user,
+            self.key,
+            turn.inputLang or turn.lang,
+            "counter",
+            clauses=clauses,
         )
         if not binding:
             return None
