@@ -7,7 +7,15 @@ import { Icon } from '../shared/Art'
 import { useWords } from '../shared/ui'
 import { money } from '../shared/model'
 import { findStores } from '../shared/StoreChoice'
-import { isStores, matches, sameName, comparisonText } from './discovery'
+import {
+  customerView,
+  isStores,
+  matches,
+  requestedCount,
+  sameName,
+  comparisonText,
+} from './discovery'
+import { ListReview } from './ListReview'
 import { Nearby, ShopperVoice, type Search } from './ShopperVoice'
 import { ProductPhoto } from '../shared/ProductPhoto'
 import { StorePhoto } from './StorePhoto'
@@ -26,7 +34,7 @@ import {
 } from './market'
 import './directory.css'
 
-type View = 'market' | 'shops' | 'saved' | 'items' | 'compare' | 'baskets'
+type View = 'market' | 'shops' | 'saved' | 'items' | 'compare' | 'baskets' | 'orders'
 type Props = {
   go: SwitchView
   openStore: (key: string, q?: Search, visit?: Visit) => void
@@ -194,6 +202,7 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
   const { t, english } = useWords()
   const [query, search] = useState<Search>(initial ?? { text: '' })
   const [rows, write] = useState<Wanted[]>(compareItems ?? [])
+  const [proposal, preview] = useState<{ next: Wanted[]; replacing: boolean }>()
   const [view, setView] = useState<View>(compareItems?.length ? 'compare' : 'market')
   const [shops, put] = useState<Listing[]>()
   const [error, fail] = useState('')
@@ -263,14 +272,27 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
     .map((shop) => ({ shop, lines: restoreBasket(shop.sessionId) }))
     .filter((b) => b.lines.length)
   const active = directory.filter((shop) => shop.active > 0)
+  const matched = new Set(
+    q
+      ? matches(
+          directory.flatMap((s) => s.products),
+          q,
+        )
+      : [],
+  )
   const results = directory.map((shop) => ({
     shop,
-    products: q ? matches(shop.products, q) : [],
+    products: shop.products.filter((p) => matched.has(p)),
     named: !!q && sameName(shop.name, q),
   }))
+  const named = results.some((r) => r.named)
   const focused = results.some((r) => r.named || r.products.length)
   const visible = results
-    .filter((r) => r.named || r.products.length || (!focused && nearby))
+    .filter((r) =>
+      named
+        ? r.named && (!matched.size || r.products.length)
+        : r.products.length || (!focused && nearby),
+    )
     .sort(
       (a, b) =>
         Number(b.named) - Number(a.named) ||
@@ -296,7 +318,7 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
     if (query.manual) write(next)
     else draft(next)
   }
-  const filteredGoods = q ? goods.filter(({ product }) => matches([product], q).length) : goods
+  const filteredGoods = q ? goods.filter(({ product }) => matched.has(product)) : goods
   const quantities = query.manual ? new Map(rows.map((r) => [identity(r), r.qty])) : undefined
   function manualGoods() {
     const matched = new Set(filteredGoods)
@@ -393,15 +415,24 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
         <ShopperVoice
           query={query}
           search={search}
-          submit={() => {
+          submit={({ text }) => {
+            const target = customerView(text)
+            if (target === 'basket') page('baskets')
+            else if (target === 'tracking') page('orders')
             if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
             document.getElementById('root')?.scrollTo(0, 0)
           }}
           onComparison={(res) => {
-            const next = combine(view === 'compare' || view === 'items' ? rows : [], res.items)
+            const replacing = view !== 'compare' && view !== 'items'
+            const next = combine(replacing ? [] : rows, res.items)
             if (!next) throw new Error(t('Check your list'))
             put(res.stores)
-            draft(next)
+            if (
+              rows.length &&
+              (replacing || res.items.some((i) => rows.some((r) => identity(r) === identity(i))))
+            ) {
+              preview({ next, replacing })
+            } else draft(next)
           }}
           busy={!shops || updating}
           dock={{
@@ -433,6 +464,21 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
             ),
           }}
         />
+        {proposal && (
+          <ListReview
+            before={rows}
+            after={proposal.next}
+            replacing={proposal.replacing}
+            cancel={() => {
+              preview(undefined)
+              page('compare')
+            }}
+            accept={() => {
+              preview(undefined)
+              draft(proposal.next)
+            }}
+          />
+        )}
         {!home && (
           <button
             className="market-back"
@@ -513,12 +559,23 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
                           <span className="shop-summary grow">
                             <strong>{shop.name}</strong>
                             {p ? (
-                              products.slice(0, 4).map((i) => (
-                                <span key={i.id}>
-                                  {t(i.name)} · <b>{money(i.price)}</b> / {t(i.unit)} ·{' '}
-                                  {t(i.qty ? 'In stock' : 'Out of stock')}
-                                </span>
-                              ))
+                              products.slice(0, 4).map((i) => {
+                                const count = requestedCount(q, i)
+                                return (
+                                  <span key={i.id}>
+                                    {t(i.name)} · <b>{money(i.price)}</b> / {t(i.unit)} ·{' '}
+                                    {count && i.qty > 0 && count > i.qty
+                                      ? i.qty + ' ' + t('left')
+                                      : t(i.qty ? 'In stock' : 'Out of stock')}
+                                    {count && count <= i.qty && (
+                                      <bdi>
+                                        {' '}
+                                        · {count} × {money(i.price)} = {money(i.price * count)}
+                                      </bdi>
+                                    )}
+                                  </span>
+                                )
+                              })
                             ) : (
                               <span>
                                 {shop.products
@@ -562,6 +619,26 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
               {t('Shop by item')}
             </Heading>
             {grid(true)}
+          </section>
+        ) : view === 'orders' ? (
+          <section>
+            <Heading>{t('My orders')}</Heading>
+            {directory.map((shop) => (
+              <button
+                key={shop.key}
+                className="result-row"
+                onClick={() => openStore(shop.key, undefined, { mode: 'tracking' })}
+              >
+                <StorePhoto store={shop.key} />
+                <strong className="grow">{shop.name}</strong>
+                {shop.active > 0 && (
+                  <span>
+                    {t('Active')} · {shop.active}
+                  </span>
+                )}
+                <Icon name="go" size={17} />
+              </button>
+            ))}
           </section>
         ) : view === 'baskets' ? (
           <section>
