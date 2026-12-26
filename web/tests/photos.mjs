@@ -74,12 +74,12 @@ try {
   await field('price').fill('99')
   await click('Review changes')
   await see('Add product photo')
-  await click('Confirm')
-  await see('Saved')
-  assert.equal(uploads, 1)
   const fetched = page.waitForResponse(
     (r) => new URL(r.url()).pathname.startsWith('/api/photos/') && r.status() === 200,
   )
+  await click('Confirm')
+  await see('Saved')
+  assert.equal(uploads, 1)
   await stock()
   assert.deepEqual(await dimensions(image), [1280, 800])
   const photo = await fetched
