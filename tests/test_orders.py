@@ -79,7 +79,8 @@ def test_quote_create_accept_and_pickup_once(client):
     before = board(c)
     assert before["store"] == "Lakshmi Stores" and before["customer"] == "Asha"
     assert before["canSimulate"] and not before["checkoutEnabled"]
-    assert set(milk(before)) == {"id", "name", "unit", "price", "qty"}
+    assert set(milk(before)) == {"id", "name", "unit", "price", "qty", "labels"}
+    assert "പാൽ" in milk(before)["labels"]
     quoted = post(c, API + "/quote", {"items": BASKET, "revision": 0})
     assert quoted["total"] == 96 and quoted["items"][0]["price"] == 28
     assert shop(c) == original and board(c) == before
@@ -479,9 +480,14 @@ def test_shopper_basket_checks_current_availability_not_bare_inventory(client):
 def test_basket_hides_private_catalogue_and_rechecks_revision_after_parsing(client, monkeypatch):
     from app.orders import basket
 
+    public = [
+        dict(id=p["id"], name=p["name"], unit=p["unit"], labels=p.get("labels", []))
+        for p in board(client)["products"]
+    ]
+
     def parse(text, code, products, accounts, key, charge):
         assert accounts == []
-        assert all(set(p) == {"name", "unit", "id"} for p in products)
+        assert products == public
         create(client)
         return {"type": "sale", "items": BASKET}
 
