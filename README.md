@@ -38,6 +38,9 @@ On one device, tap the Tinkili logo to return home. The counter opens the last s
 - Ask “Who owes me money?”, then tap again and ask “What was their name?” or “How much?” If several people match, say “the second one” or ask for all the names. The app remembers the last report’s scope for up to three minutes and checks the current shop ledger on each turn. Switching counter tabs keeps this context. Closing the answer, leaving the app, changing languages or switching shops or bills clears it.
 - Try “നമ്മുടെ ഷോപ്പിൽ നിന്ന് ആരെങ്കിലും ക്രെഡിറ്റ് അല്ലെങ്കിൽ കടങ്ങൾ വാങ്ങിച്ചായിരുന്നോ?” to see current customer debts. Tap **Listen** to hear Aparna read the count. Names and individual amounts stay on screen. Supplier dues, pending requests and sales on credit during a period are separate questions.
 - Say “Can you help me add a new item?” and give the name, selling price, opening quantity and unit as prompted. You can combine details such as “₹42 a packet, 10 packets”. Use **Edit** to check the form or add a photo. Only **Confirm** updates the stock.
+- Say “Milk arrived”, then “five packets”. Check the change in available stock. To correct the delivery, say “actually seven packets” before confirming. A delivery leaves an open bill alone. Receive one product at a time.
+- Say “Received five milk from Ravi”. Give the amount paid, say “unpaid” or “paid in full”, then check the supplier balance. A stock-only receipt leaves payment unrecorded.
+- In **Shop groceries**, ask “Do you have milk buns?” or “How much for two milk packets?” to search. Enter “2 milk and 1 bread” to compare baskets. Repeating items already in the basket opens a review. Sending the order is a separate step.
 - In **My orders** or **Pickup orders**, use the counts to filter orders. Tap a summary to see item quantities, prices and pickup progress. Payment and pickup controls remain accessible when collapsed.
 
 ## Try a complete shift
@@ -54,7 +57,9 @@ On one device, tap the Tinkili logo to return home. The counter opens the last s
 | Check a price or count | “Milk price” or “How many eggs are left?” |
 | Correct an active bill | “Make that 3 milk” |
 | Create or update stock | Stock → New item or choose an item → Edit. Enter unit, selling price, cost, aliases, barcode, shelf, count and expiry as needed. |
-| Receive a delivery | “Received 12 blue milk” or use Receive stock to include cost, supplier, partial payment and batch expiry. |
+| Receive a delivery | “Received 12 blue milk” or “Received 5 milk from Ravi at ₹25 each, paid ₹50”. Use Receive stock for the batch expiry. |
+| Check today’s sales | “How many packets of milk did we sell today?” counts completed sales. “What was my average bill this week?” uses the recorded bills. |
+| Count, replenish or buy | “Set stock of milk to 5” replaces the count. “Add 5 milk to stock” increases it. “Add 5 milk to the buy list” changes only the list. |
 | Track a request | “Asha asked for ₹140 credit” records an enquiry. A confirmed credit sale creates debt. |
 | Review buying decisions | “What should I buy tomorrow?” or “What isn't moving?” |
 | Compare activity | Today → 7 days or 30 days. Missing items records unfilled requests by pack. |
