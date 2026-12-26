@@ -91,36 +91,74 @@ def test_expiry_is_fixed_and_owners_persist(db, monkeypatch):
 def test_shared_spend_atomic_and_resets_at_ist_midnight(db, monkeypatch):
     now = datetime(2026, 12, 30, 18, 29, tzinfo=UTC)
     monkeypatch.setattr(store, "_now", lambda: now)
-    db().charge("user", "192.0.2.3", 9999)
+    monkeypatch.setattr(store, "DAILY_PAISE", 100)
+    db().charge("user", "192.0.2.3", 99)
 
     def reserve(number):
         try:
             db().charge(str(number), f"192.0.2.{number}", 1)
             return 200
         except HTTPException as error:
+            assert error.headers == {"Retry-After": "60", "X-Tinkili-Limit": "service"}
             return error.status_code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(reserve, range(2))) == [200, 429]
     now += timedelta(minutes=1)
-    db().charge("user", "192.0.2.3", 10000)
+    db().charge("user", "192.0.2.3", 100)
 
 
-def test_per_user_and_ip_caps_do_not_charge_rejected_calls(tmp_path):
+def test_per_user_and_ip_caps_do_not_charge_rejected_calls(tmp_path, monkeypatch):
     db = store.SQLiteStore(tmp_path / "test.db")
-    for user in range(5):
-        for _ in range(20):
+    monkeypatch.setattr(store, "DAILY_PAISE", 301)
+    for user in range(3):
+        for _ in range(100):
             db.charge(str(user), "192.0.2.1", 1)
         with pytest.raises(HTTPException) as caught:
             db.charge(str(user), "192.0.2.2", 1)
         assert caught.value.status_code == 429
+        assert caught.value.headers["X-Tinkili-Limit"] == "account"
     with pytest.raises(HTTPException) as caught:
         db.charge("next", "192.0.2.1", 1)
     assert caught.value.status_code == 429
-    db.charge("next", "192.0.2.2", 9900)
+    assert caught.value.headers["X-Tinkili-Limit"] == "network"
+    db.charge("next", "192.0.2.2", 1)
     for value in (0, -1, 0.5, True):
         with pytest.raises(ValueError):
             db.charge("next", "192.0.2.2", value)
+
+
+def test_prior_call_counts_survive_rollout(db, monkeypatch):
+    now = datetime(2026, 12, 26, 12, tzinfo=UTC)
+    monkeypatch.setattr(store, "_now", lambda: now)
+    day = now.date().isoformat()
+    keys = [
+        f"{day}-global",
+        f"{day}-user-{store._digest(day + 'alice')}",
+        f"{day}-ip-{store._digest(day + 'network')}",
+    ]
+    db()._atomic(store.LIMITS, keys, lambda rows: ([{"content": n} for n in (293, 20, 39)], None))
+    db().charge("alice", "network", 4)
+    values = db()._atomic(store.LIMITS, keys, lambda rows: (rows, [r["content"] for r in rows]))
+    assert values == [297, 21, 40]
+
+
+def test_estimate_caps_are_atomic_and_reset_at_midnight(db, monkeypatch):
+    now = datetime(2026, 12, 26, 18, 29, 59, 500000, tzinfo=UTC)
+    monkeypatch.setattr(store, "_now", lambda: now)
+    for name in ("a", "b", "c"):
+        db().charge(name, "office", 1500)
+    with pytest.raises(HTTPException) as caught:
+        db().charge("a", "home", 1)
+    assert caught.value.headers == {"Retry-After": "1", "X-Tinkili-Limit": "account"}
+    assert "type simple requests" in caught.value.detail
+    with pytest.raises(HTTPException) as caught:
+        db().charge("d", "office", 501)
+    assert caught.value.headers["X-Tinkili-Limit"] == "network"
+    db().charge("d", "office", 500)
+    db().charge("d", "home", 1000)
+    now += timedelta(seconds=1)
+    db().charge("a", "office", 1500)
 
 
 def test_firestore_rules_deny_direct_reads_and_writes(emulator):
