@@ -16,11 +16,18 @@ def report_for(shop, action, day, lang):
         raise RuleError(questions.WINDOW)
     if action.get("view", "auto") not in ("auto", "compare", "trend", "breakdown"):
         raise RuleError("Choose a report view.")
+    if "horizon" in action and (
+        topic not in {"restock", "inventory"}
+        or action.get("period", "day") != "day"
+        or type(action["horizon"]) is not int
+        or action["horizon"] != 1
+    ):
+        raise RuleError(questions.HORIZON)
     if action.get("item") and topic not in questions.PRODUCT:
         raise RuleError(questions.SCOPE)
     if topic in questions.ORDER_TOPICS:
         return order_reports.render(shop, action, day, lang)
-    if derived := analysis_reports.render(shop, action, day):
+    if derived := analysis_reports.render(shop, action, day, lang):
         return derived
     if topic == "units":
         return item_sales.units_answer(shop, action, day)
