@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from fastapi import HTTPException
 
-from . import store
+from app.platform import store
 
 MODELS = {
     "speech-to-text": "saaras:v4",
@@ -45,7 +45,7 @@ class Meter:
         self.reservation = None
 
     def reserve(self, row, uid, now, paise):
-        from .activity import ACTIVE
+        from app.platform.activity import ACTIVE
 
         data = (
             json.loads(row["usage"])
