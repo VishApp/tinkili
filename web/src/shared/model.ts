@@ -16,7 +16,7 @@ type Units = {
   unit: string
   sold: number
 }
-export type ReportInsight = { series: Series } & (Daily | Units | { kind: 'restock'; days: 7 | 30 })
+export type ReportInsight = { series: Series } & (Daily | Units | { kind: 'restock'; days: 1 | 7 | 30 })
 
 export type Goods = {
   photo?: string | null
@@ -158,6 +158,7 @@ export type Action =
   | { type: 'undo' | 'reset' }
 export type Tab = 'bill' | 'stock' | 'credit' | 'today'
 export type Plan = {
+  receipt?: string
   insight?: ReportInsight
   route?: 'local' | 'model' | 'remembered'
   suggestion?: string
@@ -171,6 +172,7 @@ export type Plan = {
     view?: 'auto' | 'compare' | 'trend' | 'breakdown'
     item?: string
     period: Period | 'yesterday'
+    horizon?: 1
   }
   stockRows?: { name: string; unit: string; available: number; buy: number | null; days: number; sold: number }[]
   speech?: { text: string; lang: string; expires: number; signature: string }
