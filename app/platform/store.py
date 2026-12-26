@@ -78,7 +78,7 @@ class Store:
     def charge(self, uid: str, ip: str, paise: int) -> None:
         if type(paise) is not int or paise <= 0:
             raise ValueError("A positive estimate in whole paise is required.")
-        from .usage import CURRENT, account_id, baseline
+        from app.platform.usage import CURRENT, account_id, baseline
 
         meter = CURRENT.get()
         now = _now().astimezone(IST)
@@ -284,7 +284,7 @@ def local_store() -> SQLiteStore:
 
 
 def make_store() -> Store:
-    from .auth import config
+    from app.platform.auth import config
 
     settings = config()
     if settings["mode"] == "local":
