@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import secrets
 from datetime import datetime, timedelta
 from typing import Literal
@@ -10,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.platform import invites
 
-from . import access, checkout, lifecycle, metrics, views
+from . import access, checkout, lifecycle, metrics, views, wording
 from .access import User
 from .lifecycle import MERCHANT_ACTIONS, TERMINAL
 from .schemas import Basket, Create, Mutation, Step, Verify
@@ -30,7 +31,7 @@ def _order(s, order_id, buyer=None):
 
 
 def _request(s, body, action, order_id="", user_id=""):
-    params = body.model_dump(exclude={"revision", "requestId"})
+    params = body.model_dump(exclude={"revision", "requestId", "wording"})
     payload = json.dumps([action, order_id, user_id, params], sort_keys=True)
     digest = hashlib.sha256(payload.encode()).hexdigest()
     saved = s["orderRequests"].get(body.requestId)
@@ -90,6 +91,8 @@ def create_order(body: Create, request: Request, user: User):
                 **basket,
             )
             _record(s, body, digest)
+            wording.accept(s, os.environ.get("SARVAM_API_KEY", "").strip(), user,
+                           basket["items"], body.wording)
         return views.board(s, now, "shopper", user)
 
     return access.transact(request, user, create)
