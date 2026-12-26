@@ -6,8 +6,12 @@ import re
 import unicodedata
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from uuid import uuid4
 from zoneinfo import ZoneInfo
+
+from app.shop.forecasting import fit
+from app.shop.locations import product_labels
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -93,7 +97,8 @@ def available(p, day):
 
 
 def keys_for(p):
-    return {norm(x) for x in [p["name"], p["id"], *p["aliases"], p["barcode"]] if x}
+    terms = [p["name"], p["id"], *p["aliases"], p["barcode"], *product_labels(p)]
+    return {norm(x) for x in terms if x}
 
 
 def product(s, ref):
@@ -142,8 +147,6 @@ def daily():
 
 
 def start(demo, day, store_key="lakshmi"):
-    from app.shop.locations import STOCK
-
     s = dict(
         revision=0,
         products={},
@@ -163,40 +166,22 @@ def start(demo, day, store_key="lakshmi"):
     if not demo:
         return s
     s["storeKey"] = store_key
-    for id_, name, unit, price, cost, n, aliases, shelf, days in STOCK.get(
-        store_key,
-        [
-            (
-                "milk",
-                "Milk",
-                "pack",
-                28,
-                25,
-                9,
-                ["blue milk", "milk 500ml", "doodh", "Milma 500 ml"],
-                "B2",
-                3,
-            ),
-            ("bread", "Bread", "loaf", 40, 29, 6, ["white bread"], "B1", 2),
-            ("eggs", "Eggs", "piece", 7, 5, 30, ["egg"], "C1", 10),
-            ("rice", "Rice", "kg", 60, 52, 35, [], "A1", 90),
-            ("tea", "Tea", "box", 120, 95, 8, [], "A2", 120),
-            ("oil", "Coconut oil 500ml", "bottle", 110, 90, 6, [], "C2", 150),
-            ("biscuits", "Biscuits", "pack", 10, 8, 25, ["biscuit"], "D1", 50),
-        ],
-    ):
+    from app.shop.demo_catalogue import STOCK, hydrate_demo_labels
+
+    for id_, name, unit, price, cost, n, aliases, shelf, days in STOCK[store_key]:
         s["products"][id_] = dict(
             id=id_,
             name=name,
             unit=unit,
             price=price * 100,
             cost=cost * 100,
-            aliases=aliases,
+            aliases=list(aliases),
             barcode="",
             shelf=shelf,
             batches=[batch(n, day_after(day, days), cost * 100)],
             since=day_after(day, -30),
         )
+    hydrate_demo_labels(s)
     if store_key != "lakshmi":
         return s
     for who, kind, balance, aliases in [
@@ -268,15 +253,24 @@ def observed(p, dt):
     return bool(begin and begin <= dt and (not end or dt < end) and dt not in p.get("gaps", []))
 
 
-def forecast(s, p, today, span):
-    dates = [day_after(today, -i) for i in range(1, (7 if span == 2 else 30) + 1)]
-    history = [
+@lru_cache(maxsize=16)
+def _history_dates(today):
+    return tuple(day_after(today, -i) for i in range(30, 0, -1))
+
+
+def estimate(s, p, today, span):
+    series = [
         s["days"][dt]["units"].get(p["id"], 0)
-        for dt in dates
         if dt in s["days"] and observed(p, dt)
+        else None
+        for dt in _history_dates(today)
     ]
-    days, sold = len(history), sum(history)
-    return days, sold, (span * sold + days - 1) // days if days else None
+    return fit(series, span)
+
+
+def forecast(s, p, today, span):
+    result = estimate(s, p, today, span)
+    return result.days, result.sold, result.target
 
 
 def horizon(s, p, today):
@@ -386,6 +380,7 @@ def view(s, day):
                     field: p[field]
                     for field in ("id", "name", "unit", "aliases", "barcode", "shelf")
                 },
+                **({"labels": labels} if (labels := product_labels(p)) else {}),
                 "price": rupees(p["price"]),
                 "photo": p.get("photo"),
                 "cost": rupees(p["cost"] or 0),
