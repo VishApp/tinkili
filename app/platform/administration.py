@@ -7,10 +7,38 @@ from fastapi import HTTPException
 
 from app.orders import lifecycle as orders
 from app.platform import store
+from app.shop import graph
 from app.shop.locations import store_name
 
 SHOP_ID = re.compile(r"(?:demo|owner)-[0-9a-f]{64}")
 AUDIT_LIMIT = 30
+
+
+def learning_summary(db, shop_id):
+    if not SHOP_ID.fullmatch(shop_id):
+        raise HTTPException(422, "Choose a valid shop.")
+
+    def read(rows):
+        doc = rows[0]
+        if not doc:
+            raise HTTPException(404, "This shop no longer exists.")
+        state = json.loads(doc["content"])
+        nodes = graph.subgraph(state, state["products"])
+        pairs = {
+            frozenset((sku, other))
+            for sku, node in nodes.items()
+            for other in node.get("boughtTogether", {})
+        }
+        now = store._now().timestamp()
+        counts = {"receive": 0, "sale": 0, "buy": 0}
+        for model in state.get("intentModels", {}).values():
+            for sample in model.get("examples", []):
+                label = sample["label"]
+                if label in counts and sample["until"] > now:
+                    counts[label] += 1
+        return rows, {"skus": len(nodes), "relatedPairs": len(pairs), "activeExamples": counts}
+
+    return db._atomic(store.SHOPS, [shop_id], read, administrative=True)
 
 
 def _summary(shop_id, doc, now):
