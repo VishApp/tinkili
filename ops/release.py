@@ -9,10 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PATTERNS = [
-    "app/*.py",
-    "web/src/*.ts",
-    "web/src/*.tsx",
-    "web/src/*.css",
+    "app/**/*.py",
+    "web/src/**/*.ts",
+    "web/src/**/*.tsx",
+    "web/src/**/*.css",
     "web/public/*.png",
     "web/public/pickup-groceries.webp",
     "web/public/pickup-stores.webp",
@@ -70,7 +70,11 @@ def preflight():
         )
     for name in (
         "app/main.py",
+        "app/studio.py",
+        "app/orders/lifecycle.py",
         "web/src/main.tsx",
+        "web/studio.html",
+        "web/src/studio/studio.tsx",
         "web/public/manifest.webmanifest",
         "Dockerfile",
         "requirements.txt",
