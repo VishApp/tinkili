@@ -29,7 +29,7 @@ def _find_item(text, cat, *, strict=False):
                 "what about summary report brief "
                 "sell sold selling got get gets sale sales today s so far is are was were been this in for "
                 "the our shop store last actually just like okay ok well also kindly now till until "
-                "past week month days day during total number quantity from show as a graph chart "
+                "past week month days day daily during total number quantity from show as a graph chart "
                 "pack packs packet packets bottles bottle pieces piece units unit boxes box loaf loaves "
                 "bags bag kg kilograms kilos grams litres liters dozen cartons carton pouches pouch pkts pkt"
             ).split()
@@ -146,15 +146,22 @@ def follow_up(text, context):
     ):
         return {"type": "query", "topic": "restock", **item}
     if re.fullmatch(
-        r"(?:and |so )?(?:how much (?:of (?:it|that) )?should (?:i|we) (?:buy|restock|order)"
+        r"(?:and |so )?(?:how (?:much|many) (?:of (?:it|that) )?should (?:i|we) (?:buy|restock|order)"
         r"|what (?:should|do) (?:i|we) (?:need to )?restock|restock(?: it| that)?"
-        r"|how much (?:do we need )?to restock)(?: for (?:the )?next 30 days)?",
+        r"|how much (?:do we need )?to restock)(?: (?:for )?(?:(?:the )?next (?:7|30) days|tomorrow))?",
         text,
     ):
         result = {"type": "query", "topic": "restock", **item}
-        if "30 days" in text:
-            result["period"] = "month"
+        if "tomorrow" in text:
+            result["horizon"] = 1
+        elif "days" in text:
+            result["period"] = period_for(text.replace("next ", ""))
         return result
+    if context.kind in {"restock", "inventory"} and re.fullmatch(
+        r"(?:(?:and|what about|how about|for) )?(?:tomorrow|(?:the )?next day|1 day|നാളെ|कल|kal)",
+        text,
+    ):
+        return {"type": "query", "topic": context.kind, "horizon": 1, **item}
     if re.fullmatch(
         r"(?:and |what about |how about |show (?:me )?|compare (?:with )?)?"
         r"(?:(?:for |in )?(?:the )?(?:this |last |past )?(?:today|week|month|7 days|30 days)"
@@ -178,6 +185,12 @@ def follow_up(text, context):
             "message": "Stock is available for right now. Ask for a restock estimate for a future period.",
         }
     display = {"view": context.view} if getattr(context, "view", None) else {}
+    if (
+        getattr(context, "horizon", None)
+        and period == "day"
+        and re.search(r"\b(?:graph|chart)\b", text)
+    ):
+        display["horizon"] = context.horizon
     return {"type": "query", "topic": topic, "period": period, **item, **display}
 
 
