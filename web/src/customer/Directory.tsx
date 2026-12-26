@@ -202,6 +202,7 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
   const { t, english } = useWords()
   const [query, search] = useState<Search>(initial ?? { text: '' })
   const [rows, write] = useState<Wanted[]>(compareItems ?? [])
+  const [wording, remember] = useState<Record<string, string>>()
   const [proposal, preview] = useState<{ next: Wanted[]; replacing: boolean }>()
   const [view, setView] = useState<View>(compareItems?.length ? 'compare' : 'market')
   const [shops, put] = useState<Listing[]>()
@@ -258,7 +259,8 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
     search({ text: '' })
     document.getElementById('root')?.scrollTo(0, 0)
   }
-  function draft(next: Wanted[]) {
+  function draft(next: Wanted[], proof?: Record<string, string>) {
+    remember(proof)
     write(next)
     page(next.length ? 'compare' : 'items')
   }
@@ -305,6 +307,7 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
       mode: 'basket',
       offer,
       draftKey: offer.items === rows ? draftKey : undefined,
+      wording: offer.items === rows ? wording?.[offer.shop.key] : undefined,
     })
   }
   function basket() {
@@ -315,8 +318,10 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
   function add(row: Wanted) {
     const next = combine(rows, [row])
     if (!next) return
-    if (query.manual) write(next)
-    else draft(next)
+    if (query.manual) {
+      remember(undefined)
+      write(next)
+    } else draft(next)
   }
   const filteredGoods = q ? goods.filter(({ product }) => matched.has(product)) : goods
   const quantities = query.manual ? new Map(rows.map((r) => [identity(r), r.qty])) : undefined
@@ -432,7 +437,7 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
               (replacing || res.items.some((i) => rows.some((r) => identity(r) === identity(i))))
             ) {
               preview({ next, replacing })
-            } else draft(next)
+            } else draft(next, rows.length ? undefined : res.wording)
           }}
           busy={!shops || updating}
           dock={{
@@ -726,7 +731,13 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
                   <Icon name="list" size={18} /> {t('Your list')} · {rows.length}
                   <Icon name="go" size={17} />
                 </button>
-                <button onClick={() => write([])} aria-label={t('Clear')}>
+                <button
+                  onClick={() => {
+                    remember(undefined)
+                    write([])
+                  }}
+                  aria-label={t('Clear')}
+                >
                   <Icon name="x" size={18} />
                 </button>
               </div>
