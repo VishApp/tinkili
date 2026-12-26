@@ -8,6 +8,7 @@ from app.assistant.sarvam import language_code
 _PROMPTS = {
     "en": {
         "title": "Receive stock",
+        "packSize": "{name} · How many selling units are in each {package}?",
         "qty": "How many {unit} of {name} arrived?",
         "cost": "What did one {name} cost?",
         "payment": "How much did you pay for {qty} × {name}? Say the amount, “unpaid” or “paid in full”.",
@@ -15,6 +16,7 @@ _PROMPTS = {
     },
     "ml": {
         "title": "സ്റ്റോക്ക് ചേർക്കാം",
+        "packSize": "ഒരു പാക്കറ്റിൽ എത്ര {name} ഉണ്ട്?",
         "qty": "{name} എത്ര എണ്ണം വന്നു?",
         "cost": "{name} ഒന്നിന്റെ വാങ്ങിയ വില എത്രയാണ്?",
         "payment": "{name} {qty} എണ്ണത്തിന് എത്ര രൂപ കൊടുത്തു? കൊടുത്തിട്ടില്ലെങ്കിൽ പൂജ്യം പറയൂ.",
@@ -22,6 +24,7 @@ _PROMPTS = {
     },
     "hi": {
         "title": "स्टॉक जोड़ें",
+        "packSize": "एक पैक में कितने {name} हैं?",
         "qty": "{name} कितनी इकाइयाँ आईं?",
         "cost": "{name} की एक इकाई कितने में खरीदी?",
         "payment": "{name} की {qty} इकाइयों के लिए कितने रुपये दिए? अभी नहीं दिए तो शून्य कहें।",
@@ -45,8 +48,17 @@ def guide(field, action, product, lang):
                 product["unit"], "units"
             ),
             qty=action.get("qty"),
+            selling=product["unit"],
+            package=action.get("_pack", {}).get("unit"),
         )
-        return {"kind": "guide", "title": prompts["title"], "lines": [prompt]}
+        result = {"kind": "guide", "title": prompts["title"], "lines": [prompt]}
+        if pack := action.get("_pack"):
+            result["form"] = {
+                "facts": [product["name"], f"{pack['count']} × {pack['unit']}",
+                          *([action["expiry"]] if action.get("expiry") else [])],
+                "fields": [{"type": "number", "label": prompt, "min": 1, "max": 1000000 // pack["count"]}],
+            }
+        return result
 
     code = language_code(lang).split("-")[0]
     english = render("en")
