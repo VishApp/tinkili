@@ -4,7 +4,11 @@ from copy import deepcopy
 import pytest
 from fastapi.testclient import TestClient
 
-from app import balances, domain, language, main, transactions
+from app import main
+from app.assistant import sarvam
+from app.assistant.schemas import ReportContext
+from app.reports import balances
+from app.shop import domain, transactions
 
 DAY = "2026-12-26"
 
@@ -67,7 +71,7 @@ def test_context_keeps_references_local_and_ledger_read_only(shop, lang, questio
     ):
         answer = ask(shop, text, ctx, lang)
         assert answer["kind"] == "answer" and expected in " ".join(answer["lines"])
-        assert answer["privateSummary"] and language.matches_script(answer["readout"], lang)
+        assert answer["privateSummary"] and sarvam.matches_script(answer["readout"], lang)
         assert "Ravi" not in str(answer) and "asha" not in str(answer["context"]).lower()
         ctx = answer["context"]
         assert len(ctx["account"]) == 32 and ctx["scope"] == "customer"
@@ -196,7 +200,7 @@ def test_live_request_context_can_change_voice_without_transmitting_financial_da
     monkeypatch.setenv("TINKILI_DB", str(tmp_path / "balances.db"))
     monkeypatch.setenv("SARVAM_API_KEY", "test-only")
     monkeypatch.setattr(
-        language.httpx, "post", lambda *args, **kwargs: pytest.fail("No remote requests")
+        sarvam.httpx, "post", lambda *args, **kwargs: pytest.fail("No remote requests")
     )
     with TestClient(main.app) as client:
         original = client.get("/api/shop").json()
@@ -246,7 +250,7 @@ def test_followup_does_not_reverse_customer_and_supplier_debts(shop):
 
 
 def test_unscoped_list_preserves_order_and_scopes_next_turn(shop):
-    initial = main.ReportContext.model_validate(balances.report(shop, {}, "en")["context"])
+    initial = ReportContext.model_validate(balances.report(shop, {}, "en")["context"])
     names = ask(shop, "What are their names?", initial)
     assert names["lines"] == ["1. Asha · Customers who owe you", "2. Ravi · Suppliers you owe"]
     second = ask(shop, "What about the second one?", names["context"])
