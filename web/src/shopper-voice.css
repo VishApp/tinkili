@@ -1,0 +1,183 @@
+.shop-talk {
+  margin: 0;
+  min-width: 0;
+}
+.shop-talk form,
+.talk-field,
+.talk-row,
+.shop-talk button,
+.nearby {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.talk-field textarea {
+  appearance: none;
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  resize: none;
+  padding: 6px 0;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+  min-height: 34px;
+  background: none;
+  border: 0;
+  color: inherit;
+  outline: none;
+  overflow: auto;
+  min-inline-size: 0;
+}
+.talk-field textarea::placeholder {
+  color: var(--a-grey);
+}
+.shop-talk > p {
+  margin-block-start: 12px;
+  font-size: 15px;
+}
+.nearby {
+  padding: 16px 20px;
+  border-radius: 18px;
+  background: var(--faded);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 0;
+  text-align: start;
+}
+.nearby p {
+  font-size: 14px;
+  color: var(--a-grey);
+  margin-top: 4px;
+}
+.nearby a {
+  color: var(--primary);
+  font-weight: 660;
+  font-size: 15px;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+}
+#market .grocery-dept .shop-talk {
+  margin-top: 14px;
+}
+#market .shop-talk form {
+  display: block;
+  background: var(--a-bed);
+  border: 1px solid var(--a-line);
+  box-shadow: none;
+  border-radius: 15px;
+  padding: 0 8px 0 14px;
+}
+#market .shop-talk form:has(textarea:focus) {
+  border-color: var(--primary);
+  outline: 2px solid var(--faded);
+}
+#market .shop-talk .talk-field {
+  gap: 10px;
+  min-height: 46px;
+  padding: 0;
+  color: var(--a-grey);
+}
+#market .shop-talk textarea {
+  color: var(--a-ink);
+  padding: 6px 0;
+}
+#market .shop-talk textarea::placeholder {
+  font-size: 14px;
+}
+#market .shop-talk .send-query {
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: 12px;
+  background: var(--solid);
+  color: #fff;
+  flex: none;
+}
+#market .shop-talk .clear-query {
+  flex: none;
+  min-height: 44px;
+  width: 34px;
+  color: var(--a-grey);
+}
+#market .shop-talk .talk-row {
+  position: fixed;
+  z-index: 7;
+  inset: auto 0 0;
+  background: var(--a-paper);
+  box-shadow: 0 -5px 20px light-dark(#17163c05, #0001);
+  border-top: 1px solid var(--a-line);
+  padding: 10px max(15px, calc((100vw - 520px) / 2)) calc(11px + env(safe-area-inset-bottom));
+  margin: 0;
+  gap: 9px;
+  justify-content: space-between;
+}
+#market .shop-talk .shop-mic {
+  flex: 0 1 auto;
+  min-height: 48px;
+  border-radius: 28px;
+  padding: 12px 22px;
+  gap: 9px;
+  background: var(--solid);
+  color: white;
+  box-shadow: 0 4px 10px light-dark(#44348826, #0002);
+  font-size: 15px;
+  font-weight: 660;
+  flex-wrap: nowrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#market .shop-talk .shop-mic[aria-pressed='true'] {
+  background: light-dark(#ac3232, #aa3247);
+}
+#market .shop-talk .talk-row:has(.link) {
+  justify-content: center;
+  gap: 22px;
+}
+#market .dock-side {
+  position: relative;
+  flex: 0 1 72px;
+  font-size: 12px;
+  line-height: 1.3;
+  font-weight: 580;
+  gap: 3px;
+  min-height: 46px;
+  display: flex;
+  justify-content: center;
+  flex-direction: column;
+  color: var(--a-grey);
+  overflow-wrap: anywhere;
+}
+#market .dock-side b {
+  position: absolute;
+  top: -2px;
+  left: calc(50% + 6px);
+  padding: 2px 5px;
+  min-width: 17px;
+  border-radius: 20px;
+  background: var(--solid);
+  color: white;
+  font-size: 10px;
+}
+#market .shop-talk [role='alert'] {
+  color: var(--a-danger);
+}
+@media (max-width: 365px) {
+  #market .shop-talk .talk-row {
+    padding-inline: 12px;
+    gap: 5px;
+  }
+  #market .dock-side {
+    flex-basis: 59px;
+  }
+  #market .shop-talk .shop-mic {
+    padding: 11px 13px;
+    gap: 6px;
+    font-size: 14px;
+  }
+  #market .shop-talk textarea::placeholder {
+    font-size: 13px;
+  }
+}
