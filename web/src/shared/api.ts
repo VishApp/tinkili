@@ -80,7 +80,7 @@ export function shopHeaders(key = catalogue): Record<string, string> {
   if (shop) return { 'X-Tinkili-Shop': shop }
   return key !== 'lakshmi' ? { 'X-Tinkili-Catalogue': key } : {}
 }
-export async function request<T>(path: string, body?: object): Promise<T> {
+export async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
   const form = body instanceof FormData
   const scope =
     path === 'join' || path === 'config'
@@ -88,7 +88,13 @@ export async function request<T>(path: string, body?: object): Promise<T> {
       : shopHeaders(path === 'stores' || path === 'stores/list' ? 'lakshmi' : catalogue)
   const headers = path === 'config' ? {} : { ...scope, ...(await cloud?.headers()) }
   if (body && !form) Object.assign(headers, { 'Content-Type': 'application/json' })
+  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  signal?.addEventListener('abort', abort, { once: true })
+  const timeout = window.setTimeout(abort, 45000)
   let response: Response
+  let result
   try {
     response = await fetch('/api/' + path, {
       method: body ? 'POST' : 'GET',
@@ -96,12 +102,15 @@ export async function request<T>(path: string, body?: object): Promise<T> {
       cache: 'no-store',
       headers,
       body: form ? body : body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(45000),
+      signal: controller.signal,
     })
+    result = await response.json().catch(() => null)
   } catch {
     throw new CounterError(0, 'Couldn’t reach the shop. Check the connection and try again.')
+  } finally {
+    window.clearTimeout(timeout)
+    signal?.removeEventListener('abort', abort)
   }
-  const result = await response.json().catch(() => null)
   if (!response.ok || !result)
     throw new CounterError(
       response.status,
@@ -149,8 +158,8 @@ export async function leaveDemo() {
   }
   sessionStorage.removeItem(pairing)
 }
-export const listen = (speech: NonNullable<Plan['speech']>) =>
-  request<{ audio: string }>('listen', speech)
+export const listen = (speech: NonNullable<Plan['speech']>, signal: AbortSignal) =>
+  request<{ audio: string }>('listen', speech, signal)
 export const refresh = () => request<Shop>('shop')
 export const propose = (
   input: string | Action,
@@ -163,6 +172,7 @@ export const propose = (
   guide?: Plan['guide'],
   replyLang?: string,
   receipt?: string,
+  signal?: AbortSignal,
 ) =>
   request<Plan>('plan', {
     lang: lang + '-IN',
@@ -191,16 +201,16 @@ export const propose = (
             : undefined,
         }
       : { action: input }),
-  })
+  }, signal)
 export const pickupPreview = (revision: number, item: string, lang: string) =>
   request<{ text: string }>('pickup-preview', { revision, item, lang })
 export const confirmPlan = (token: string) => request<Shop>('confirm', { token })
 export const discardPlan = (token: string) => request('discard', { token })
-export async function hear(blob: Blob, lang: string) {
+export async function hear(blob: Blob, lang: string, signal?: AbortSignal) {
   const form = new FormData()
   form.append('lang', lang === 'auto' ? 'auto' : lang + '-IN')
   form.append('audio', blob, 'order.wav')
-  return request<{ text: string; lang: string | null }>('voice', form)
+  return request<{ text: string; lang: string | null }>('voice', form, signal)
 }
 export function message(error: unknown) {
   if (error instanceof DOMException && error.name === 'NotAllowedError')
