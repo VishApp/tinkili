@@ -1,13 +1,51 @@
 import { useState, type CSSProperties } from 'react'
-import { money, type ReportInsight, type Series, type Plan } from '../shared/model'
+import { money, type ReportInsight, type Series, type Plan, type ForecastQuality } from '../shared/model'
 import { useWords } from '../shared/ui'
 import './report-visual.css'
+import './forecast.css'
 
 const maximum = (series: Series) =>
   series.reduce((max, point) => Math.max(max, point.value ?? 0), 0)
 const scale = (value: number, max: number) => (max ? (100 * value) / max : 0) + '%'
 
-function Breakdown({ series, estimate }: { series: Series; estimate: boolean }) {
+const forecastText = {
+  en: {
+    average: 'Daily average', weekday: 'Weekday pattern', recent: 'Recent sales weighted more',
+    sparse: 'Too little history to compare methods', error: 'Average error per day',
+    tests: 'one-day checks', baseline: 'Simple average error',
+  },
+  ml: {
+    average: 'ദിവസ ശരാശരി', weekday: 'ആഴ്ചയിലെ ദിവസം അനുസരിച്ച്', recent: 'സമീപകാല വിൽപ്പനയ്ക്ക് കൂടുതൽ ഭാരം',
+    sparse: 'രീതികൾ താരതമ്യം ചെയ്യാൻ കണക്കുകൾ പോരാ', error: 'ദിവസത്തെ ശരാശരി പിശക്',
+    tests: 'ഒരു ദിവസത്തെ പരിശോധനകൾ', baseline: 'സാധാരണ ശരാശരിയുടെ പിശക്',
+  },
+  hi: {
+    average: 'दैनिक औसत', weekday: 'हफ़्ते के दिन के अनुसार', recent: 'हाल की बिक्री को ज़्यादा वज़न',
+    sparse: 'तुलना के लिए रिकॉर्ड कम हैं', error: 'रोज़ की औसत चूक',
+    tests: 'एक-दिन के अनुमान जाँचे', baseline: 'साधारण औसत की चूक',
+  },
+}
+
+function ForecastNote({ data }: { data: ForecastQuality }) {
+  const { t, locale } = useWords()
+  const words = locale.id === 'ml' ? forecastText.ml : locale.id === 'hi' ? forecastText.hi : forecastText.en
+  if (data.method === 'none') return <small>{t('No data')}</small>
+  return (
+    <div className="forecast-note">
+      <span>{words[data.method]} · {data.days} {t(data.days === 1 ? 'Day' : 'days')}</span>
+      {data.checks ? (
+        <small>
+          {data.checks} {words.tests} · {words.error} {data.mae}
+          {data.method !== 'average' && <> · {words.baseline} {data.baselineMae}</>}
+        </small>
+      ) : <small>{words.sparse}</small>}
+    </div>
+  )
+}
+
+function Breakdown({ series, estimate, quality }: {
+  series: Series; estimate: boolean; quality?: ForecastQuality[]
+}) {
   const { t } = useWords()
   const max = maximum(series)
   const rows = series.map(({ label, value }, i) => (
@@ -29,6 +67,17 @@ function Breakdown({ series, estimate }: { series: Series; estimate: boolean }) 
         <details>
           <summary>{t('Show all')} ({rows.length})</summary>
           {rows.slice(5)}
+        </details>
+      )}
+      {quality && (
+        <details className="forecast-details">
+          <summary>{t('Why')}</summary>
+          {quality.map((data, i) => (
+            <div key={i}>
+              <bdi>{t(series[i].label)}</bdi>
+              <ForecastNote data={data} />
+            </div>
+          ))}
         </details>
       )}
     </div>
@@ -110,12 +159,14 @@ function Trend({ data }: { data: Exclude<ReportInsight, { kind: 'restock' }> }) 
   )
 }
 
-export function InventoryTable({ rows }: { rows: NonNullable<Plan['stockRows']> }) {
+export function InventoryTable({ rows, explainOnly }: {
+  rows: NonNullable<Plan['stockRows']>; explainOnly?: boolean
+}) {
   const { t } = useWords()
   if (!rows.length) return null
   return (
     <div className="report-visual inventory-report">
-      <table>
+      {!explainOnly && <table>
         <thead>
           <tr><th>{t('Item')}</th><th>{t('In stock')}</th><th>{t('Buy')}</th></tr>
         </thead>
@@ -130,14 +181,14 @@ export function InventoryTable({ rows }: { rows: NonNullable<Plan['stockRows']> 
             </tr>
           ))}
         </tbody>
-      </table>
-      <details>
+      </table>}
+      <details className="forecast-details">
         <summary>{t('Why')}</summary>
         {rows.map((row) => (
           <div key={row.name}>
-            <bdi>{t(row.name)}</bdi> · {row.days
-              ? <>{t('Sales')} {row.sold} / {row.days} {t(row.days === 1 ? 'Day' : 'days')}</>
-              : t('No data')}
+            <bdi>{t(row.name)}</bdi>
+            {row.days > 0 && <> · {t('Sales')} {row.sold} {t(row.unit)}</>}
+            {row.forecast && <ForecastNote data={row.forecast} />}
           </div>
         ))}
       </details>
@@ -148,7 +199,7 @@ export function InventoryTable({ rows }: { rows: NonNullable<Plan['stockRows']> 
 export function ReportVisual({ insight }: { insight: ReportInsight }) {
   const { series } = insight
   if (!series.length) return null
-  if (insight.kind === 'restock') return <Breakdown series={series} estimate />
+  if (insight.kind === 'restock') return <Breakdown series={series} estimate quality={insight.quality} />
   if (insight.kind === 'sales' && insight.period === 'day')
     return <Breakdown series={series} estimate={false} />
   if (series.length < 2) return null
