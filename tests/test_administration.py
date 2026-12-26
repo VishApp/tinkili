@@ -9,8 +9,9 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from app import auth, domain, photos, store
-from app.administration import list_shops, set_suspended
+from app.platform import auth, store
+from app.platform.administration import list_shops, set_suspended
+from app.shop import domain, photos
 
 DEMO = "demo-" + "a" * 64
 SECOND = "demo-" + "b" * 64
