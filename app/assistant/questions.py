@@ -5,15 +5,17 @@ import unicodedata
 
 from app.assistant.words import remove_label
 from app.orders.questions import TOPICS as ORDER_TOPICS
-from app.reports.periods import period_for
+from app.reports.periods import SPANS, period_for, restock_window
 
 GUIDE = "Try asking what’s in stock, what to reorder, or which items sold today."
 PACK = "Which product? Give the exact name and pack shown in Stock."
 WINDOW = "Choose today, the last 7 days or the last 30 days."
 SCOPE = "I can show units sold for that product or the sales total for the whole shop."
+HORIZON = "I can estimate restocking for 1, 2, 7 or 30 days."
 PRODUCT = {"stock", "price", "expiry", "inventory", "restock", "units", "profit"}
 TOPICS = sorted(
-    PRODUCT | ORDER_TOPICS
+    PRODUCT
+    | ORDER_TOPICS
     | {
         "items_sold",
         "top",
@@ -125,8 +127,8 @@ _STOCK = (
     r"സാധനങ്ങളുണ്ട്|സാധനങ്ങൾ ഉണ്ട്|ലഭ്യമ|ഇരിപ്പുണ്ട|स्टॉक|स्टाक|बच[ेीा]|उपलब्ध"
 )
 _BUY = (
-    r"\b(?:re[ -]?(?:stock|order|fill)(?:ing|ed)?|replenish\w*|topp?ing up|top up|running (?:low|out)|low (?:on |stock)|"
-    r"need(?:s)? (?:to )?(?:buy|order|purchase|more)|should (?:i|we) (?:buy|order|purchase)|"
+    r"\b(?:re[ -]?(?:stock|order|fill)(?:ing|ed)?|replenish\w*|topp?ing up|top up|running (?:low|out)|low (?:on |in )?stock|"
+    r"need(?:s)? (?:to )?(?:buy|order|purchase|more)|(?:should|can|must) (?:i|we) (?:buy|order|purchase)|"
     r"kharid\w*|mang[aw]\w*|vaang\w*|vang\w*|edukkan\w*|stock up)\b|"
     r"റീഫി|റിഫി|റീ ഫി|റി ഫി|റീസ്റ്റോ|റിസ്റ്റോ|റീ സ്റ്റോ|റി സ്റ്റോ|റീ[ ]?ഓർഡ|"
     r"വാങ്ങ|എടുക്കണ|എടുക്കേ|നിറയ്ക്ക|തീർന്നുവര|കുറവു|കുറവാ|കുറഞ്ഞ|ഓർഡർ ചെയ്യ|"
@@ -148,7 +150,9 @@ _LISTED = (
 def _named(text):
     """Recognise an explicit product slot. Never drop an unknown pack from a question."""
     for pattern in (
-        r"\b(?:sales|revenue|profit|margin|stock|price) (?:of|from|on) (.+?)(?: (?:to|with|versus|vs|compared|over|during|for|in|today|yesterday|this|last|now)\b|$)",
+        r"\bstock (?:is left|do (?:we|i) have) of (.+?)(?: now| today|$)",
+        r"\b(?:price|stock|expiry) (?:of|for) (.+?)(?: (?:now|today|this|next|last)\b|$)",
+        r"\b(?:sales|revenue|profit|margin|stock|price) (?:of|from|on|for) (.+?)(?: (?:to|with|versus|vs|compared|over|during|for|in|today|yesterday|this|last|now)\b|$)",
         r"^(?:compare|compare the|compare our|what about|how about|show me|show) (.+?) sales\b",
         r"\b(?:profit|margin|loss|stock|price) (?:made |did we make )?(?:from|of|on|for) (.+)",
         r"(?:how many|how much) (?:packets? of |packs? of |units? of )?(.+?) (?:do (?:we|i) have|(?:is |are )?(?:left|available|in stock))",
@@ -163,13 +167,13 @@ def _named(text):
         ):
             return None
         label = re.sub(
-            r"^(?:the |any )|\b(?:this |last |past )?(?:today|week|month|yesterday|tomorrow|(?:7|30) days|now|in stock|are|is|left|available)$",
+            r"^(?:the |my |our |any )|\b(?:this |last |past )?(?:today|week|month|yesterday|tomorrow|(?:7|30) days|now|in stock|are|is|left|available)$",
             "",
             match[1],
         ).strip()
         label = re.sub(r" (?:packets?|packs?|units?|pieces?|loaves)$", "", label)
         if re.fullmatch(
-            r"(?:our |the |all )?(?:store|shop|stock|items?|things|products?|inventory|sales?|goods|money|each product|each item|everything|all|the day|this|that|it|me|us|a|do we|is|are|total|online|upi|cash|credit|daily|weekly|monthly|today.?s|yesterday.?s|our|the|my)",
+            r"(?:our |the |all )?(?:store|shop|stock|items?|things|products?|inventory|sales?|goods|money|each product|each item|everything|all|the day|this|that|it|me|us|a|do we|is|are|total|online|upi|cash|credit|daily|weekly|monthly|today.?s|yesterday.?s|our|the|my|top|best|slow|zero|item[ -]wise|product[ -]wise)",
             label,
         ):
             return None
@@ -185,24 +189,118 @@ def _check_product(text, item, cat):
 def matches_window(text, result):
     period = result.get("period", "day")
     compare = result.get("view") == "compare"
-    explicit = re.findall(r"(?<!\w)(\d+)\s*(?:days?\b|दिन|ദിവസ)", text)
-    spans = {"day": 1, "yesterday": 1, "week": 7, "month": 30}
-    days = spans[period]
-    if result["topic"] in ("restock", "inventory") and period == "day":
-        days = 2
-    if any(n != str(days) for n in explicit):
+    if not compare and re.search(
+        r"\b(?:compare|comparison|versus|vs|compared)\b|താരതമ്യം|तुलना", text
+    ):
         return False
-    if re.search(r"\b(?:year|quarter|hour|months|weeks)\b|\d{4}-\d\d-\d\d", text):
+    if result["topic"] in ("restock", "inventory"):
+        window = restock_window(text)
+        return (
+            window is not None
+            and not compare
+            and period == window.get("period", "day")
+            and result.get("horizon") == window.get("horizon")
+        )
+    if result["topic"] in {"stock", "price", "stock_value", "out"} and period != "day":
         return False
-    if re.search(r"\b(?:week|weekly)\b|ആഴ്ച|सप्ताह|हफ्त", text):
-        return period == "week"
-    if re.search(r"\b(?:month|monthly)\b|മാസ|महीन", text):
-        return period == "month"
-    if re.search(r"\byesterday\b|ഇന്നലെ", text):
-        return period == ("day" if compare else "yesterday")
-    if not explicit and re.search(r"\btoday\b|ഇന്ന്|ഇന്നത്തെ|आज", text):
+    yesterday = r"\b(?:yesterday|innale)\b|ഇന്നലെ|ഇന്നലത്തെ"
+    remainder = re.sub(yesterday, "", text)
+    window = period_for(remainder)
+    if not window:
+        return False
+    today = re.search(r"\b(?:today|aaj|innu)\b|ഇന്ന്|ഇന്നത്തെ|आज", text)
+    if remainder != text:
+        return (
+            window == "day"
+            and (compare or not today)
+            and period == ("day" if compare else "yesterday")
+        )
+    if today:
         return period == "day"
+    if window != "day":
+        return period == window
+    explicit = re.findall(r"(?<!\w)(\d+)\s*(?:days?\b|दिन|ദിവസ)", text)
+    if any(n != str(SPANS[period]) for n in explicit):
+        return False
     return True
+
+
+def _metric(text):
+    if re.search(
+        r"\b(?:average|avg|ausat)\s+(?:completed |sales? )?(?:bills?|basket|ticket|receipt)\b|"
+        r"\baverage of (?:my |our |the )?bills\b|"
+        r"\b(?:average spend|sales|revenue) per (?:bill|sale)\b|"
+        r"ശരാശരി\s*ബിൽ|ബില്ലിന്റെ ശരാശരി|औसत बिल|बिल का औसत",
+        text,
+    ):
+        return "average_bill"
+    if re.search(_STOCK, text) and re.search(
+        r"\b(?:worth|value|valuation|keemat)\b|മൂല്യം|വിലവരും|मूल्य|कुल कीमत", text
+    ):
+        return "stock_value"
+    if re.search(r"\bmargin\b|ലാഭശതമാനം|सकल मार्जिन", text):
+        return "margin"
+    if re.search(r"\b(?:how many|total|number of) (?:total )?units\b", text) and re.search(
+        _SALES, text
+    ):
+        return "units_total"
+    return None
+
+
+def _comparison(text):
+    # Only adjacent equal windows are supported by the ledger comparison.
+    match = re.fullmatch(
+        r"(?:compare |show (?:me )?)?(?:our |my )?(?:(this week|this month|today)(?:'s)? )?"
+        r"(sales|revenue|gross profit|profit|bills)(?: (today|this week|this month|(?:the )?last (?:7|30) days))? "
+        r"(?:with|to|versus|vs|compared (?:to|with)) (?:the )?"
+        r"(yesterday|(?:previous|last) (?:week|month|7 days|30 days))",
+        text,
+    )
+    if not match:
+        return None
+    before, metric, after, previous = match.groups()
+    period = period_for(previous)
+    if previous == "yesterday":
+        period = "day"
+    if any(window and period_for(window) != period for window in (before, after)):
+        return clarify("Compare today with yesterday, or use two equal periods of 7 or 30 days.")
+    topic = {"sales": "revenue", "gross profit": "profit"}.get(metric, metric)
+    return {"type": "query", "topic": topic, "period": period, "view": "compare"}
+
+
+def _shop_metric(topic, text, cat, item_for):
+    if topic == "stock_value" and re.search(
+        r"\b(?:cost|purchase|wholesale|buying)\b|വാങ്ങിയ|लागत", text
+    ):
+        return clarify("I can value available stock at current selling prices only.")
+    item = item_for(text, cat)
+    if topic == "units_total" and item:
+        return None
+    if not period_for(text):
+        return clarify(WINDOW)
+    allowed = {
+        "average_bill": "average avg ausat bills bill basket ticket receipt spend size amount value per completed sale sales revenue",
+        "margin": "gross profit margin percentage did i we make earn earned made",
+        "stock_value": "worth value valuation keemat inventory stock selling price prices available current retail hand at moment",
+        "units_total": "units number sell sold did have we do selling products across",
+    }[topic]
+    common = (
+        "how many much please can could you show give tell me what s was were is are my our all shop overall "
+        "store total of in for the this last past now today yesterday day days week weekly month monthly "
+        "over a on so far to date aaj ka ki kya kitna kitni hai mera mahine hafta is hafte mein"
+    )
+    if (
+        item
+        or set(re.findall(r"[a-z]+", text)) - set((common + " " + allowed).split())
+        or any(remove_label(text, a["name"].casefold())[1] for a in cat.accounts)
+        or re.search(r"\d|₹|മാത്രം|ഒഴികെ|सिर्फ|केवल", re.sub(r"\b(?:7|30) (?:days|दिन|ദിവസ)", "", text))
+    ):
+        return clarify(
+            "I can show this figure for the whole shop only. Remove the filter and try again."
+        )
+    if topic == "stock_value" and period_for(text) != "day":
+        return clarify("I can value current stock only.")
+    return scoped(topic, text)
 
 
 def uncertain(text, result):
@@ -225,6 +323,9 @@ def uncertain(text, result):
 
 
 def complex_request(text):
+    text = clean(text)
+    if _metric(text) or _comparison(text):
+        return False
     return bool(
         re.search(
             r"\b(?:compare|comparison|versus|vs|difference|better|worse|more than|less than|"
@@ -234,7 +335,7 @@ def complex_request(text):
             r"how can|why did|suggestions?|advice|strateg\w+|reasons?|perform\w*)\b|"
             r"ശരാശരി|ഇന്നലെ|വ്യത്യാസ|താരതമ്യം|ശതമാനം|മൂല്യം|വിലവരും|കണക്കാക്ക|"
             r"औसत|कल से|तुलना|प्रतिशत|बेहतर|कुल मूल्य",
-            clean(text),
+            text,
         )
     )
 
@@ -320,12 +421,25 @@ def local(raw, cat, read_only, item_for):
     def has(pattern):
         return re.search(pattern, text)
 
-    if not read_only and not has(
-        r"^(?:low stock|out of stock|stock report|inventory|restock|refill|item[ -]?wise sales)$"
+    if has(
+        r"\b(?:add|log|record|delete|remove|edit|undo|set|paid|receive|change|confirm|cancel)\b"
     ):
         return None
     if has(
-        r"\b(?:add|log|record|delete|remove|edit|undo|set|paid|receive|change|confirm|cancel)\b"
+        r"\b(?:net profit|net income|net margin|expenses?|cash drawer|cash .*(?:till|drawer))\b"
+    ):
+        return clarify(
+            "I can show recorded cash sales and gross profit. Expenses and till balances aren’t tracked."
+        )
+    if comparison := _comparison(text):
+        return comparison
+    if has(r"\b(?:compare|compared|comparison|versus|vs)\b|താരതമ്യം|तुलना"):
+        return clarify("Compare today with yesterday, or use two equal periods of 7 or 30 days.")
+    if topic := _metric(text):
+        if metric := _shop_metric(topic, text, cat, item_for):
+            return metric
+    if not read_only and not has(
+        r"^(?:low stock|out of stock|stock report|inventory|restock|refill|item[ -]?wise sales)$"
     ):
         return None
     if credit := credit_question(text, cat):
@@ -339,22 +453,37 @@ def local(raw, cat, read_only, item_for):
     ):
         return None
     stock, buy, sales = has(_STOCK), has(_BUY), has(_SALES)
+    if sales and has(r"\b(?:by|per|each|every) (?:customer|supplier|hour|category|branch|store)\b"):
+        return clarify("I can show total sales, sales by payment method or units sold by product.")
+    if sales and has(r"\b(?:except|excluding|other than|without)\b"):
+        return clarify("I can show total sales or units sold for one product.")
     if sales and has(r"കുറഞ്ഞ|കുറവുള്ള|सबसे कम"):
         return scoped("slow", text)
-    if has(r"വില(?!്പ)|നിരക്ക്|दाम|कीमत"):
+    if has(r"\b(?:prices?|selling price)\b|വില(?!്പ)|നിരക്ക്|दाम|कीमत") and not sales:
         item = item_for(text, cat)
-        if item or has(r"എല്ലാ|सभी"):
+        if not _check_product(text, item, cat):
+            return clarify(PACK)
+        if period_for(text) != "day":
+            return clarify("I can show current selling prices only.")
+        if item or has(r"എല്ലാ|सभी|\b(?:all|prices)\b"):
             return {"type": "query", "topic": "price", **({"item": item} if item else {})}
     if has(r"\b(?:expired?|expires?|expir(?:ing|y)|best before)\b|കാലാവധി|എക്സ്പയ|एक्सपाय|समाप्त"):
-        return scoped("expiry", text, item_for(text, cat))
+        item = item_for(text, cat)
+        if not _check_product(text, item, cat):
+            return clarify(PACK)
+        return scoped("expiry", re.sub(r"\bnext (?=week|month|(?:7|30) days)", "", text), item)
     if has(
         r"\b(?:out of stock|sold out|run out of|no stock|stock ?outs?)\b|തീർന്നു|സ്റ്റോക്കില്ല|स्टॉक खत्म|खत्म हो"
     ):
+        if period_for(text) != "day":
+            return clarify("I can show products out of stock now.")
+        if item := item_for(text, cat):
+            return {"type": "query", "topic": "stock", "item": item}
         return {"type": "query", "topic": "out"}
     if (
         stock
         and has(r"\b(?:need|required|requirements?)\b")
-        and has(r"\b(?:next|coming|days|month|week)\b")
+        and has(r"\b(?:next|coming|days|month|week|tomorrow)\b")
     ):
         buy = True
     if buy or (
@@ -370,15 +499,12 @@ def local(raw, cat, read_only, item_for):
                 r"\b(?:available|in stock|on hand|left|currently|stockil|remaining|inventory|stock (?:mein|me|and|do (?:we|i) have))\b|സ്റ്റോക്കിൽ|സ്റ്റോക്കിലു|സ്റ്റോക്കുണ്ട്|സ്റ്റോക്ക് ഉണ്ട്|ബാക്കി|क्या बच|स्टॉक में|अभी"
             )
             topic = "inventory" if stock and now else "restock"
-            future = re.sub(r"\b(?:next|tomorrow|coming|(?:2|two) days)\b|നാളെ", "", text)
-            future = re.sub(r"\b(7|30) din\b", r"\1 days", future)
-            if re.search(
-                r"(?:\d+|three|four|five|ten) (?:days?|ദിവസ|दिन)", future
-            ) and not re.search(r"(?:^| )(?:7|30) (?:days?|ദിവസ|दिन)", future):
-                return clarify("I can estimate restocking for 2, 7 or 30 days.")
-            return scoped(topic, future, item)
-        if has(r"\b(?:yesterday|tomorrow|last week|last month)\b|ഇന്നലെ|നാളെ|कल "):
-            return clarify("I can show current stock or a restock estimate for 2, 7 or 30 days.")
+            window = restock_window(text)
+            if window is None:
+                return clarify(HORIZON)
+            return {"type": "query", "topic": topic, **window, **({"item": item} if item else {})}
+        if period_for(text) != "day":
+            return clarify("I can show current stock or a restock estimate for 1, 2, 7 or 30 days.")
         return {"type": "query", "topic": "stock", **({"item": item} if item else {})}
     if has(r"\b(?:profit|loss|margin|munafa|laabham|labham)\b|ലാഭ|നഷ്ട|मुनाफ|लाभ|फायदा|घाटा"):
         item = item_for(text, cat)
@@ -386,10 +512,30 @@ def local(raw, cat, read_only, item_for):
     if has(
         r"\b(?:how many|number of|count of|total|kitne|ethra)\b.{0,30}\bbills?\b|എത്ര ബിൽ|कितने बिल"
     ):
+        if (
+            item_for(text, cat)
+            or any(remove_label(text, a["name"].casefold())[1] for a in cat.accounts)
+            or has(
+                r"\b(?:upi|cash|credit|online|customers?|containing|with|from|except|including)\b"
+            )
+        ):
+            return clarify("I can count all completed bills for one period.")
         return scoped("bills", text)
     if not sales:
+        if not stock and (
+            match := has(
+                r"^how much is (?:(?:a|one) (?:pack|packet|loaf|piece|bottle) of )?(.+?)(?: today| now)?$"
+            )
+        ):
+            label = match[1].removeprefix("the ")
+            if item := cat.item(label):
+                return {"type": "query", "topic": "price", "item": item}
+            if item_for(text, cat):
+                return clarify(PACK)
         return None
     item = item_for(text, cat)
+    if not _check_product(text, item, cat):
+        return clarify(PACK)
     if has(
         r"\b(?:most|best|top|fastest|maximum|sabse zyada|kooduthal)\b|കൂടുതൽ|കൂടുതലായി|ഏറ്റവും അധിക|അധികം|सबसे (?:ज्यादा|ज़्यादा|अधिक)"
     ):
