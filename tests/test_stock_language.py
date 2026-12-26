@@ -122,6 +122,8 @@ def test_english_screen_independent_voice_no_translation_call(tmp_path, monkeypa
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.setenv("TINKILI_MODE", "local")
     monkeypatch.setenv("TINKILI_DB", str(tmp_path / "stock.sqlite3"))
+    # This fixture exercises the local parser or its legacy provider contract.
+    monkeypatch.setenv("TINKILI_INTERPRETER", "offline")
     monkeypatch.setenv("SARVAM_API_KEY", "test-only")
     monkeypatch.setattr(
         sarvam.httpx, "post", lambda *a, **k: pytest.fail("Unexpected provider call")
