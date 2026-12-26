@@ -7,7 +7,8 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app import activity, main, store, studio
+from app import main, studio
+from app.platform import activity, store
 
 HEADERS = {"X-Tinkili-Studio": "1", "X-Tinkili-Operator": "operator-test"}
 SHOPS = "/api/studio/shops"
@@ -152,7 +153,7 @@ def test_firestore_activity_window_and_scope(monkeypatch):
 
 
 def test_reset_requires_studio_operator_and_current_account_snapshot(admin, counter):
-    from app import usage
+    from app.platform import usage
 
     path = "/api/studio/usage/reset"
     db = main.app.state.db
