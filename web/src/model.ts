@@ -1,12 +1,14 @@
 export type Period = 'day' | 'week' | 'month'
 export type Product = {
   id: string
+  photo?: string | null
   name: string
   unit: string
   price: number
   cost: number
   costKnown: boolean
   qty: number
+  reserved?: number
   aliases: string[]
   barcode: string
   shelf: string
@@ -31,9 +33,12 @@ type Report = {
   profitKnown: boolean
   cash: number
   upi: number
+  online?: number
   credit: number
   collected: number
   sales: number
+  pickupRevenue: number
+  pickups: number
   top: Rank
   slow: Rank
 }
@@ -47,13 +52,22 @@ type Insight = {
 export type Shop = {
   revision: number
   demo: boolean
+  hasBuyers?: boolean
   role: string
   shopId: string
+  storeName?: string
+  storeKey?: string
   voice: boolean
   today: string
   products: Product[]
   accounts: Account[]
-  requests: { name: string; count: number; last: string }[]
+  requests: {
+    name: string
+    count: number
+    last: string
+    item: string | null
+    sharedOn: string | null
+  }[]
   creditRequests?: { name: string; amount: number; date: string }[]
   buy: { id: string; name: string; qty: number; watch: boolean }[]
   insights: Insight[]
@@ -71,7 +85,10 @@ export type Sale = {
   due?: string
 }
 type Fields = Partial<
-  Pick<Product, 'name' | 'price' | 'aliases' | 'barcode' | 'shelf' | 'unit' | 'cost' | 'qty'>
+  Pick<
+    Product,
+    'photo' | 'name' | 'price' | 'aliases' | 'barcode' | 'shelf' | 'unit' | 'cost' | 'qty'
+  >
 > & { item?: string; expiry?: string }
 export type Action =
   | Sale
@@ -86,23 +103,53 @@ export type Action =
       paid?: number
       due?: string
     }
-  | { type: 'payment'; customer?: string; supplier?: string; amount: number; method: 'cash' | 'upi' }
+  | {
+      type: 'payment'
+      customer?: string
+      supplier?: string
+      amount: number
+      method: 'cash' | 'upi'
+    }
   | { type: 'request'; name: string; qty: number }
+  | { type: 'shared'; item: string }
+  | { type: 'pickup'; item: string; method: 'cash' | 'upi'; qty: number }
   | { type: 'watch'; item: string; enabled: boolean }
   | { type: 'buy'; item: string; qty: number }
   | { type: 'promise'; customer: string; due: string }
   | { type: 'credit_request'; customer: string; amount: number }
   | { type: 'resolve_credit'; customer: string }
+  | { type: 'query'; topic: 'inventory'; item?: string; period: Period }
   | { type: 'undo' | 'reset' }
 export type Tab = 'bill' | 'stock' | 'credit' | 'today'
 export type Plan = {
+  insight?: import('./ReportVisual').ReportInsight
+  route?: 'local' | 'model' | 'remembered'
+  suggestion?: string
+  chart?: { unit: string; rows: { label: string; display: string; value: number | null }[] }
+  context?: {
+    kind: 'stock' | 'inventory' | 'restock' | 'items_sold' | 'profit' | 'top' | 'slow' | 'unsold' | 'out' | 'bills' | 'average_bill' | 'margin' | 'units_total' | 'collected' | 'credit'
+    scope?: 'customer' | 'supplier' | 'pending'
+    account?: string
+    revision?: number
+    view?: 'auto' | 'compare' | 'trend' | 'breakdown'
+    item?: string
+    period: Period
+  }
+  stockRows?: { name: string; unit: string; available: number; buy: number | null; days: number; sold: number }[]
+  speech?: { text: string; lang: string; expires: number; signature: string }
   original?: string
-  kind: 'review' | 'answer' | 'clarify'
+  kind: 'review' | 'answer' | 'clarify' | 'choice' | 'guide'
+  field?: 'name' | 'price' | 'qty' | 'unit'
+  guide?: { name?: string; price?: number; qty?: number; unit?: string; cost?: number; expiry?: string }
+  privateSummary?: boolean
+  cancelled?: boolean
+  guided?: boolean
+  choices?: (Sale | Extract<Action, { type: 'payment' }>)[]
   title: string
   lines: string[]
   token?: string
   action?: Action
-  tab?: Tab
+  tab?: Tab | 'requests'
   period?: Period
 }
 export type Draft = { id: number; version: number; sale: Sale; text: string; pendingText?: string }
@@ -141,7 +188,8 @@ export function total(sale: Sale, products: Product[]) {
     ) / 100
   )
 }
-export const money = (value: number) => '₹' + value.toLocaleString('en-IN', { maximumFractionDigits: 2 })
+export const money = (value: number) =>
+  '₹' + value.toLocaleString('en-IN', { maximumFractionDigits: 2 })
 export const formatDate = (date: string) =>
   new Date(date.slice(0, 10) + 'T12:00:00+05:30').toLocaleDateString('en-IN', {
     timeZone: 'Asia/Kolkata',
