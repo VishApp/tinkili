@@ -1,10 +1,21 @@
 const paths = {
+  search: (
+    <>
+      <circle cx="10.5" cy="10.5" r="7.2" />
+      <path d="m16 16 5 5" />
+    </>
+  ),
+  heart: <path d="M12 21 3.7 12.4C-1 7 5.8-.7 12 5.6 18.2-.7 25 7 20.3 12.4Z" />,
+  list: <path d="M4 6h.1M4 12h.1M4 18h.1M9 6h11M9 12h11M9 18h11" />,
+  tag: <path d="M3 3h9l9 9-9 9-9-9ZM8 8h.1" />,
   mic: (
     <>
       <rect x="8" y="2" width="8" height="13" rx="4" />
       <path d="M4.5 10.5v1a7.5 7.5 0 0 0 15 0v-1M12 19v3M9 22h6" />
     </>
   ),
+  audio: <path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12" />,
+  muted: <path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5" />,
   keyboard: (
     <>
       <rect x="2" y="5" width="20" height="14" rx="3" />
