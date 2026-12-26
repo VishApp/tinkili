@@ -266,22 +266,16 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
   }
   const q = query.text.trim()
   const nearby = isStores(q) || q === t('Nearby stores')
-  const listing = comparisonText(q)
   const directory = shops ?? []
+  const products = directory.flatMap((s) => s.products)
+  const listing = comparisonText(q, products)
   const goods = shelf(directory)
   const feature = suggestion(directory)
   const baskets = directory
     .map((shop) => ({ shop, lines: restoreBasket(shop.sessionId) }))
     .filter((b) => b.lines.length)
   const active = directory.filter((shop) => shop.active > 0)
-  const matched = new Set(
-    q
-      ? matches(
-          directory.flatMap((s) => s.products),
-          q,
-        )
-      : [],
-  )
+  const matched = new Set(q ? matches(products, q) : [])
   const results = directory.map((shop) => ({
     shop,
     products: shop.products.filter((p) => matched.has(p)),
@@ -418,6 +412,7 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
           <Preferences />
         </header>
         <ShopperVoice
+          products={products}
           query={query}
           search={search}
           submit={({ text }) => {
