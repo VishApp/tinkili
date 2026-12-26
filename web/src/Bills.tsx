@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Art, Icon } from './Art'
+import { Icon } from './Art'
+import { ProductPhoto } from './ProductPhoto'
 import { type Draft, type Product, type Sale, changeQty, total, money, visible } from './model'
 import { useCounter, useWords, Field, Title, Entry, ReviewButton, Options, datalist } from './ui'
 
@@ -8,7 +9,8 @@ export function DraftSummary({ bill }: { bill: Draft }) {
     { t } = useWords()
   const list = bill.sale.items
     .map(
-      (line) => line.qty + ' × ' + t(shop.products.find((p) => p.id === line.item)?.name || line.item),
+      (line) =>
+        line.qty + ' × ' + t(shop.products.find((p) => p.id === line.item)?.name || line.item),
     )
     .join(', ')
   return (
@@ -56,7 +58,11 @@ function Quantity({ product, qty }: { product: Product; qty: number }) {
   const change = (value: number) => edit(changeQty(draft.sale, product.id, value))
   return (
     <span className="qty">
-      <button type="button" aria-label={'Remove one ' + t(product.name)} onClick={() => change(qty - 1)}>
+      <button
+        type="button"
+        aria-label={'Remove one ' + t(product.name)}
+        onClick={() => change(qty - 1)}
+      >
         <Icon name="minus" size={30} />
       </button>
       <input
@@ -76,7 +82,11 @@ function Quantity({ product, qty }: { product: Product; qty: number }) {
           set(null)
         }}
       />
-      <button type="button" aria-label={'Add one ' + t(product.name)} onClick={() => change(qty + 1)}>
+      <button
+        type="button"
+        aria-label={'Add one ' + t(product.name)}
+        onClick={() => change(qty + 1)}
+      >
         <Icon name="add" size={30} />
       </button>
     </span>
@@ -111,7 +121,7 @@ export function Catalogue({ stock = false }: { stock?: boolean }) {
           {products.map((p) => (
             <Entry
               key={p.id}
-              icon={<Art item={p.name} />}
+              icon={<ProductPhoto sku={p.id} photo={p.photo} name={p.name} />}
               title={t(p.name)}
               description={[p.unit, p.shelf, money(p.price)].filter(Boolean).join(' · ')}
               onClick={() => open('item', p.id)}
@@ -129,7 +139,7 @@ export function Catalogue({ stock = false }: { stock?: boolean }) {
               onClick={() => add(p)}
               disabled={p.qty <= 0}
             >
-              <Art item={p.name} />
+              <ProductPhoto sku={p.id} photo={p.photo} name={p.name} />
               <span>{t(p.name)}</span>
               <span className="small">
                 {p.qty <= 0 ? 'Sold out' : money(p.price) + (p.unit ? ' · ' + p.unit : '')}
@@ -207,7 +217,7 @@ export function Bill({ adding }: { adding: boolean }) {
                 )
               return (
                 <div className="line bill-line" key={p.id}>
-                  <Art item={p.name} />
+                  <ProductPhoto sku={p.id} photo={p.photo} name={p.name} />
                   <span className="grow">
                     {t(p.name)}
                     <small>
