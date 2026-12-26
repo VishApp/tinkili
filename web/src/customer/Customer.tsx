@@ -1,5 +1,6 @@
+import type { Wanted, Goods } from '../shared/model'
 import { useEffect, useRef, useState } from 'react'
-import { Brand, type SwitchView } from './Storefront'
+import { Brand, type SwitchView } from '../Storefront'
 import { StorePhoto } from './StorePhoto'
 import {
   basketKey,
@@ -8,25 +9,23 @@ import {
   sameBasket,
   wanted,
   type Visit,
-  type Wanted,
 } from './market'
-import { Icon } from './Art'
-import { Preferences } from './Preferences'
-import { ProductPhoto, catalogueIndex } from './ProductPhoto'
-import { useWords } from './ui'
+import { Icon } from '../shared/Art'
+import { Preferences } from '../shared/Preferences'
+import { ProductPhoto, catalogueIndex } from '../shared/ProductPhoto'
+import { useWords } from '../shared/ui'
 import { Directory } from './Directory'
 import { isStores, matches, listRequest } from './discovery'
-import { leaveDemo, message, setStore } from './api'
-import { money, type Line } from './model'
+import { leaveDemo, message, setStore } from '../shared/api'
+import { money, type Line } from '../shared/model'
 import {
   type Board,
   type OrderControl,
-  type Goods,
   type Quote,
   useOrders,
   terminal,
-} from './orders'
-import { OrderList, OrderError } from './OrderProgress'
+} from '../orders/orders'
+import { OrderList, OrderError } from '../orders/OrderProgress'
 import { ShopperVoice, Nearby, type Search } from './ShopperVoice'
 
 type Props = { go: SwitchView; linked: boolean }
