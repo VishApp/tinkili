@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { Icon } from './Art'
-import { ProductPhoto } from './ProductPhoto'
-import { type Draft, type Product, type Sale, changeQty, total, money, visible } from './model'
-import { useCounter, useWords, Field, Title, Entry, ReviewButton, Options, datalist } from './ui'
+import { Icon } from '../shared/Art'
+import { ProductPhoto } from '../shared/ProductPhoto'
+import { type Draft, type Product, type Sale, changeQty, total, money, visible } from '../shared/model'
+import { useCounter, useWords, Field, Title, Entry, ReviewButton, Options, datalist } from '../shared/ui'
 
 export function DraftSummary({ bill }: { bill: Draft }) {
   const { shop, choose } = useCounter(),
