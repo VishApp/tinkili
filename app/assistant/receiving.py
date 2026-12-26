@@ -332,8 +332,32 @@ def turn(text, products, accounts, day, previous=None, resolve=None):
         if previous:
             update = _resume(text.lower().strip(" .!?？؟।"), previous, cat)
             if update:
+                if previous.get("supplier") and update.get("supplier") != previous["supplier"]:
+                    for field in ("paid", "full", "due"):
+                        update.pop(field, None)
+                if update.get("full"):
+                    update.pop("due", None)
                 return update
-        return _parse(text, cat, day)
+        parsed = _parse(text, cat, day)
+        if not previous or not parsed:
+            return parsed
+        if parsed["item"] != previous["item"]:
+            raise lang._Unclear("Finish or cancel the open delivery before receiving another item.")
+        # A repeated delivery sentence can correct just one field of an open receipt.
+        merged = previous.copy()
+        if (
+            previous.get("supplier")
+            and "supplier" in parsed
+            and parsed["supplier"] != previous["supplier"]
+        ):
+            for field in ("paid", "full", "due"):
+                merged.pop(field, None)
+        if "paid" in parsed:
+            merged.pop("full", None)
+        if parsed.get("full"):
+            merged.pop("paid", None)
+            merged.pop("due", None)
+        return {**merged, **parsed}
     except UnknownWording as exc:
         if resolve and not previous:
             if action := resolve(("receive",)):
@@ -348,6 +372,8 @@ def prepare(action, products):
     p = next((p for p in products if p["id"] == action.get("item")), None)
     if not p:
         return None
+    if "_pack" in action:
+        return "packSize"
     if "qty" not in action:
         return "qty"
     count(action["qty"])
