@@ -6,8 +6,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import analysis_reports, domain, language, learning, main, studio
-from app.answers import answer
+from app import main, studio
+from app.assistant import language, learning, sarvam
+from app.reports import analysis_reports
+from app.reports.answers import answer
+from app.shop import domain
 
 DAY = "2026-12-26"
 MALAYALAM = "ഇന്ന് എന്തൊക്കെയുണ്ട് സ്റ്റോക്കിൽ? നമ്മൾ എന്താണ് റീഫിൽ ചെയ്യേണ്ടത്?"
@@ -143,7 +146,7 @@ def test_provider_selection_is_recomputed_and_approval_is_isolated(counter, monk
             json={"choices": [{"message": {"content": json.dumps(intent)}}]},
         )
 
-    monkeypatch.setattr(language.httpx, "post", complete)
+    monkeypatch.setattr(sarvam.httpx, "post", complete)
     first = request(counter, question)
     assert first["route"] == "model" and "No data" in first["lines"][0]
     sid = counter.get("/api/shop").json()["shopId"]
@@ -183,7 +186,7 @@ def test_no_fabricated_products_writes_or_unsupported_views(counter, monkeypatch
     def complete(*args, **kwargs):
         return {"choices": [{"message": {"content": json.dumps(bad)}}]}
 
-    monkeypatch.setattr(language, "_post", complete)
+    monkeypatch.setattr(sarvam, "post", complete)
     before = counter.get("/api/shop").json()
     result = request(counter, "Which shelves need attention?")
     assert result["kind"] == "clarify" and "token" not in result and "suggestion" not in result
@@ -247,6 +250,6 @@ def test_omitted_product_and_time_filters_never_learn(
     def complete(*args, **kwargs):
         return {"choices": [{"message": {"content": json.dumps(spec)}}]}
 
-    monkeypatch.setattr(language, "_post", complete)
+    monkeypatch.setattr(sarvam, "post", complete)
     result = request(counter, text)
     assert result["kind"] == "clarify" and "suggestion" not in result
