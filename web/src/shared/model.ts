@@ -1,4 +1,40 @@
 export type Period = 'day' | 'week' | 'month'
+export type Series = { label: string; value: number | null }[]
+type Daily = {
+  kind: 'sales'
+  period: Period
+  metric?: 'profit'
+  revenue: number
+  profit: number
+  profitKnown: boolean
+}
+type Units = {
+  kind: 'units'
+  period: Period
+  item: string
+  product: string
+  unit: string
+  sold: number
+}
+export type ReportInsight = { series: Series } & (Daily | Units | { kind: 'restock'; days: 7 | 30 })
+
+export type Goods = {
+  photo?: string | null
+  id: string
+  name: string
+  unit: string
+  price: number
+  qty: number
+}
+export type Wanted = Line & { name: string; unit: string }
+export type Listing = {
+  key: string
+  name: string
+  sessionId: string
+  products: Goods[]
+  active: number
+  lastPickup?: { at: string; items: Wanted[] }
+}
 export type Product = {
   id: string
   photo?: string | null
@@ -122,18 +158,19 @@ export type Action =
   | { type: 'undo' | 'reset' }
 export type Tab = 'bill' | 'stock' | 'credit' | 'today'
 export type Plan = {
-  insight?: import('./ReportVisual').ReportInsight
+  insight?: ReportInsight
   route?: 'local' | 'model' | 'remembered'
   suggestion?: string
   chart?: { unit: string; rows: { label: string; display: string; value: number | null }[] }
   context?: {
     kind: 'stock' | 'inventory' | 'restock' | 'items_sold' | 'profit' | 'top' | 'slow' | 'unsold' | 'out' | 'bills' | 'average_bill' | 'margin' | 'units_total' | 'collected' | 'credit'
+      | 'order_placed' | 'order_packed' | 'order_collected' | 'order_delivery' | 'order_queue' | 'order_ready' | 'order_to_pack' | 'order_packing'
     scope?: 'customer' | 'supplier' | 'pending'
     account?: string
     revision?: number
     view?: 'auto' | 'compare' | 'trend' | 'breakdown'
     item?: string
-    period: Period
+    period: Period | 'yesterday'
   }
   stockRows?: { name: string; unit: string; available: number; buy: number | null; days: number; sold: number }[]
   speech?: { text: string; lang: string; expires: number; signature: string }
@@ -149,7 +186,7 @@ export type Plan = {
   lines: string[]
   token?: string
   action?: Action
-  tab?: Tab | 'requests'
+  tab?: Tab | 'requests' | 'orders'
   period?: Period
 }
 export type Draft = { id: number; version: number; sale: Sale; text: string; pendingText?: string }
