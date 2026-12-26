@@ -1,17 +1,52 @@
 # Tinkili
 
-**Run a small shop by speaking or typing.** Tinkili is an installable mobile web app with a FastAPI server. A private sample shop opens immediately. The microphone starts only after a deliberate tap.
+**Run a neighbourhood shop by voice and let customers order from its shelves.** [Open Tinkili](https://tinkili-956161247619.asia-south1.run.app/) on a phone or computer. Choose **Shop groceries** or **Open counter**. Each visitor has an isolated collection of four fictional stores. Temporary shop records expire after 24 hours. No password or installation is needed.
+
+Tinkili is a mobile web app with a FastAPI server. The microphone starts only after a tap. Speak one list or type it. Shop questions return an answer immediately. Changes to the ledger require review and confirmation.
 
 [Verification record](VERIFICATION.md) · [Cloud Run deployment](DEPLOY.md) · [Build plan](PLAN.md)
 
+## Find a product or add a photo
+
+- Open [Shop groceries](https://tinkili-956161247619.asia-south1.run.app/#customer). Search for **milk** to compare prices and pickup availability. Each store has its own prices, inventory, basket, pickup orders and ledger. Nearby searches open a Google Maps option for real local listings. The four example shops have no verified location or rating.
+- Say or type **2 milk and 1 bread** on the customer home screen. Review the quantities and compare complete baskets across stores. With opening stock, Daily Mart totals ₹94 and Lakshmi Stores totals ₹96. The app checks the chosen shop again and asks before replacing a saved basket. Adjusting quantities uses the open catalogues. Only **Send order** places a request.
+- The first visit shows **Everyday picks**. After a completed pickup, **Buy again** can offer that basket at current prices while the full list is in stock. The shop images illustrate the four example businesses. Each shopper can save favourites in the browser. A private invite remains limited to its shop.
+- Open **Open counter → Stock → New item**, or choose an existing item and **Edit**. Choose **Take photo** or **Choose file**, compare **Original** and **Improve lighting**, then choose **Review changes**. Check the photo, price and stock before confirming. You can replace or remove the photo later.
+- The browser prepares one JPEG up to 1280 pixels per side and 700 KiB. Lighting correction runs locally. The server decodes, re-encodes and removes metadata. Only the shop can attach an upload. An invited shopper can retrieve only a currently attached image in the authorized store. Pending uploads expire after one hour. Images for the initial groceries are AI-generated catalogue illustrations and are replaced by the merchant's actual photos.
+- Use the globe to set the screen and speech languages independently. Speech defaults to automatic detection. With the screen set to English, speak in Malayalam or Hindi to get an English review. Spoken and typed changes still require confirmation.
+
+## Try an order with two browsers
+
+1. In **Lakshmi Stores**, open the [shopkeeper inbox](https://tinkili-956161247619.asia-south1.run.app/#orders), choose **Connect customer**. Scan its QR code on a second phone or paste the private link into another browser or an incognito window. The link works once, for ten minutes. Use a fresh link for each additional customer. Two people opening the public home page separately start in different shops.
+2. The customer can tap **Add**, type **2 milk and 1 bread** or tap the microphone and say it. Check the ₹96 basket, choose **Review pickup** and **Send order**.
+3. The shopkeeper accepts the order in **Orders**. This reserves two milk packs and one loaf. On the customer's phone select **Pay ₹96 · Razorpay test**, then **Netbanking**, a bank and **Success** on the test bank page. Use only the prefilled sample details. No money moves.
+4. After verification, the shopkeeper selects **Start packing** and **Mark ready**. Enter the four-digit PIN from the customer's screen at handover. **Complete pickup** records the sale exactly once. In a fresh shop, **Today** now shows ₹96 revenue and ₹17 gross profit.
+5. If checkout was interrupted, choose **Check payment** before paying again. The server checks the saved Razorpay order. When checkout has opened, the hold lasts at least 15 minutes. A check after the deadline releases unpaid stock if the provider shows no pending or captured payment.
+
+On one device, tap the Tinkili logo to return home. The counter opens the last selected store. To change it, tap the shop name above the microphone. An invited browser has customer access only. It sees catalogue prices, pickup availability and its own orders. Each order belongs to its original browser identity. To reconnect, use a new invite in the same browser profile. Clearing site data loses that identity. Use **History → Reset shop data** between unrelated demonstrations after finishing any active paid pickups and payment checks.
+
+## Ask about the shop
+
+- Tap the microphone and ask “Today how many packets of milk have we sold?” The counter counts units on confirmed bills and completed pickups. Reservations and cancelled orders do not count. Ask “What about last week?” while the answer is open to see the same item over the last seven days, including today. Tap a bar to inspect the date and value.
+- Ask “How much should I restock for the next 30 days?” The estimate projects recorded sales on full in-stock days over the previous 30 days and deducts available units. It excludes today from the historical rate. Missing history stays unknown. Check expiry dates and buy perishables in stages. No stock entry or purchase follows from asking.
+- Ask “How can I improve sales?” to check recorded demand, low stock and slow sellers. The suggestions depend on what the shop has recorded.
+- Ask “ഇന്ന് എന്തൊക്കെയുണ്ട് സ്റ്റോക്കിൽ? നമ്മൾ എന്താണ് റീഫിൽ ചെയ്യേണ്ടത്?” for current stock and what to buy together. Use the 2, 7 or 30 day controls to change the estimate. Follow up with “What about milk?” to focus the table on one product.
+- Try “What is the average bill this week?”, “How did sales compare to yesterday?” or “How much is my stock worth?” The last question uses selling prices and excludes reserved or expired units.
+- Tap the microphone once and speak. Pause to send or tap **Done**. Recording stops after 30 seconds at most. The microphone stays off until the next tap. Select the keyboard to type instead.
+- Answers appear on screen. Tap **Listen** for an optional spoken summary in a supported language. Replaying the same open answer reuses its audio. A different speech language can require translation when preparing the answer.
+- Ask “Who owes me money?”, then tap again and ask “What was their name?” or “How much?” If several people match, say “the second one” or ask for all the names. The app remembers the last report’s scope for up to three minutes and checks the current shop ledger on each turn. Switching counter tabs keeps this context. Closing the answer, leaving the app, changing languages or switching shops or bills clears it.
+- Try “നമ്മുടെ ഷോപ്പിൽ നിന്ന് ആരെങ്കിലും ക്രെഡിറ്റ് അല്ലെങ്കിൽ കടങ്ങൾ വാങ്ങിച്ചായിരുന്നോ?” to see current customer debts. Tap **Listen** to hear Aparna read the count. Names and individual amounts stay on screen. Supplier dues, pending requests and sales on credit during a period are separate questions.
+- Say “Can you help me add a new item?” and give the name, selling price, opening quantity and unit as prompted. You can combine details such as “₹42 a packet, 10 packets”. Use **Edit** to check the form or add a photo. Only **Confirm** updates the stock.
+- In **My orders** or **Pickup orders**, use the counts to filter orders. Tap a summary to see item quantities, prices and pickup progress. Payment and pickup controls remain accessible when collapsed.
+
 ## Try a complete shift
 
-1. Open the app. The sample shop has nine milk packs and recorded 84 sales of milk packs over seven full days. Tap **Why 15?** to see the arithmetic. Choose **Keep list updated** and confirm.
+1. Choose **Open counter** in a fresh session. The sample shop has nine milk packs and recorded 84 sales of milk packs over seven full days. Tap **Why 15?** to see the arithmetic. Choose **Keep list updated** and confirm.
 2. Say or type **Asha took 2 milk and 1 bread. ₹60 by UPI, rest on credit.** Check the names, quantities, price and payment before tapping **Confirm**. No bank transfer takes place.
-3. Open **Stock** to see seven milk packs and five loaves. The watched buy list now calls for 17 packs. **Credit** shows Asha owes ₹176, including her previous ₹140. **Today** shows one ₹96 sale and ₹17 gross profit.
+3. Open **Stock** to see seven milk packs and five loaves. The watched buy list now calls for 17 packs. **Credit** shows Asha owes ₹176, including her previous ₹140. **Today** shows one ₹96 sale and ₹17 gross profit. Ask “Can you brief me about today's sales?” from Stock or Bill. The counter displays the figures. Tap **Listen** for a short summary.
 4. Say **Asha paid ₹60 by UPI**. Confirm and see ₹116 remaining. This collection adds no sales revenue. Open **History** to review or undo the latest change.
 5. For a second customer, edit the bill and choose **Next customer**. Reopen a waiting bill to resume it. A late transcript stays with its original bill.
-6. Open **History → Reset sample shop** for a fresh demonstration. Each demo expires after 24 hours.
+6. Open **History → Reset shop data** for a fresh demonstration. Each demo expires after 24 hours.
 
 | Task | Try it |
 |---|---|
@@ -23,6 +58,17 @@
 | Review buying decisions | “What should I buy tomorrow?” or “What isn't moving?” |
 | Compare activity | Today → 7 days or 30 days. Missing items records unfilled requests by pack. |
 
+## Bring customers back when a pack arrives
+
+The sample shop has six 500ml bottles of coconut oil. Five requests for the 1L pack went unfilled in the past week. The counts reflect requests, which can include repeat visits by one person.
+
+1. Open **Today → Missing items**. Tap **Add this pack** under Coconut oil 1L. Enter ₹210 selling price, ₹180 cost and four units. Review and confirm. The 500ml stock stays separate.
+2. Say or type **What can I share?** or tap the stock update on Home. In **Missing items**, choose **Share stock update**. The phone shows the exact product and price, followed by an invitation to reply. English and Hinglish use local wording. With a Sarvam key, select Malayalam or another language to translate the invitation. Only that fixed invitation goes to Translate.
+3. Review the message. The owner can use **Share** where the phone supports it or **Copy message** for a WhatsApp Status or a customer who asked. Tinkili has no access to contacts, replies or delivery receipts. It never sends automatically. For a demo, skip external sharing and simulate the owner’s acknowledgement with **I shared this → Confirm**. This creates no sale or reservation.
+4. When someone buys because of the update, open **Missing items → Record pickup**. Confirm one bottle by UPI. This is a new bill, so skip the step for an order already billed. Today now shows ₹210 in sales, including one ₹210 pickup, ₹30 gross profit and three 1L bottles left in Stock. Try **Show pickup sales this week** or undo the transaction in History.
+
+A request matches an exact catalogue name or a saved identifier, including an owner-entered alias. An offer closes after seven calendar days, when the item sells out or expires, or when the pack identity or price changes. The pickup total comes from purchases explicitly linked by the owner. To measure incremental sales, a real pilot would need to compare similar restocks with and without an update.
+
 ## Run locally
 
 Use Python 3.12, uv, Node 22.18+ and npm. Use a recent Chrome or Chromium for the browser checks. From a clean copy of the project run the following.
@@ -31,29 +77,38 @@ Use Python 3.12, uv, Node 22.18+ and npm. Use a recent Chrome or Chromium for th
 ./ops/start.sh
 ```
 
-Open [the local counter](http://127.0.0.1:8185/). For voice, create an ignored `.env` from `.env.example` with `SARVAM_API_KEY`, or point `TINKILI_ENV_FILE` at an existing, private dotenv file. Restart after changing it. The key stays server-side. Without a key, manual controls and short local commands remain available. Set `REBUILD=1` to rebuild the web bundle after changing source. The local server accepts loopback connections only.
+Open [the local counter](http://127.0.0.1:8185/). For voice, create an ignored `.env` from `.env.example` with `SARVAM_API_KEY`, or point `TINKILI_ENV_FILE` at an existing, private dotenv file. Restart after changing it. Keys stay server-side. Optional Razorpay Test credentials use `RAZORPAY_TEST_KEY_ID` and `RAZORPAY_TEST_KEY_SECRET`. Only a test key is accepted. Without those credentials, loopback development offers a clearly marked local payment simulation. Cloud mode disables simulation. Without a key, manual controls and short local commands remain available. Set `REBUILD=1` to rebuild the web bundle after changing source. The local server accepts loopback connections only.
 
 Use an HTTPS deployment for a different phone. In Chrome on Android, open the URL and use **Install app** or **Add to Home screen**. Installation is optional. This project does not produce an APK.
 
 ## What happens to an order
 
 - The phone captures one utterance, trims quiet edges, stops after a pause or at 30 seconds and sends mono PCM. A user can stop or cancel early. No background microphone, speaker identification or audio archive.
-- Common orders and lookups use a local server parser. For other inputs, Saaras transcribes speech, Translate bridges languages when needed, and Sarvam 105B proposes a structured action. An utterance can contain multiple sale items. Speech, interpretation and translation may be separate provider calls.
+- Saaras v4 transcribes speech. Common orders and lookups use a local server parser. For other inputs, Translate bridges languages when needed and Sarvam 105B proposes a structured action. An utterance can contain multiple sale items. Speech, interpretation and translation may be separate provider calls.
 - The server resolves exact items and roles, rejects ambiguous quantities, calculates in integer paise, and previews the result on a copy of the ledger. A question returns immediately. A change requires a deliberate **Confirm** tap. A bare “yes” cannot post a sale.
 - Only the last review for this signed-in shop is valid. A token expires after ten minutes or an India date change. A transaction rechecks the revision and applies the change once. Retrying a token after a lost response returns current state. Undo restores affected tables and preserves the previous receipt’s undone status.
 - Each sale uses the earliest unexpired batch first, including batches dated today. Unknown purchase costs make gross profit partial. Existing receipts retain their original costs. Stock estimates depend on everything the shopkeeper actually records.
 
+## How Tinkili learns a question
+
+For a shop question, the server checks the shop’s approved wording, recent report context and local interpretations. Debt queries bypass saved wording so a stale report selection cannot override the current account scope. Unfamiliar or complex questions go to Sarvam 105B. The read-only route asks for a report, period, optional product and view. It sends the question without the shop ledger. The server checks the selection and calculates from the latest shop snapshot. If a local match misses the point, **Try a different answer** requests a new interpretation.
+
+**Remember this question** approves the calculation for the same normalized wording in this shop. An operator can review a pending selection under the shop in private Studio. Pending suggestions never decide future answers. Only the selection and a keyed fingerprint are retained. After a new bill or stock change, asking again recomputes the figures. Approved mappings last up to 30 days with a limit of 50 entries per shop. A temporary demo shop remains accessible only for its own lifetime.
+
+New wording for supported calculations needs no deployment. A new calculation, missing data source or new kind of display needs code. Exact names, pack sizes and money changes still require the usual checks. This memory cannot approve a bill or change stock.
+
 ## What the assistant watches
 
-The two-day target is twice the mean daily units sold, rounded up, over qualifying full in-stock days in the last seven days. The suggested purchase is the target less sellable units, floored at zero. A watch recalculates whenever the shop is read or a change is confirmed. A one-off entry decreases on receipt. No supplier message or order is sent.
+The two-day target is twice the mean daily units sold, rounded up, over recorded full in-stock days in the last seven days. The 7 and 30 day plans use up to 30 full days of history. The suggested purchase is the target less sellable units, floored at zero. A watch recalculates whenever the shop is read or a change is confirmed. A one-off entry decreases on receipt. No supplier message or order is sent.
 
 Insights flag items with at most two sales units over 14 complete in-stock days, expired batches or ones due within three days, unpaid balances due and at least three recorded requests within seven days. Reports cover the current India day or rolling 7/30 calendar days including today. Slow sellers in these reports have at most one unit per seven days at the selected period’s scale. New and unavailable items are excluded. Sales, old collections and supplier payments are separate.
 
 ## Data boundaries and current limits
 
-- Each cloud judge signs in anonymously and gets fictional records. Only verified, allowlisted Google accounts get a separate empty owner ledger. Each owner has their own shop. No staff sharing or cross-owner access.
-- API and audio responses stay outside the service-worker cache. The tab stores unfinished bills and interrupted confirmations by shop. The preferred language persists in the browser. An already-open app retains edits offline. Saving, fetching balances and first opening a shop need a connection.
-- All 23 language selections include core labels, sample order shortcuts and a Sarvam input route. Some forms and messages remain in English. A localized review can expand the English original. Use a fluent speaker before relying on a new language. Spoken replies, continuous capture and five-minute recordings are outside this build.
-- Whole-unit quantities only. The sample targets a single counter. It does not reconcile bank statements, account for returns or GST, reserve stock, or verify a voice belongs to a named person. Use pack variants for different quantities.
-- One transactionally updated snapshot per shop, 950 KiB limit, 100 recent actions retained and up to 60 shown. Reporting aggregates are separate. The server refuses an oversized write. A long-running commercial rollout needs an archival ledger, backups and a retention policy.
+- [Private Studio](DEPLOY.md#private-studio) gives the operator a separate shop directory, audited access controls and recent agent activity. The public app has no admin switch.
+- Each cloud judge signs in anonymously and gets fictional records. Owner sign-in is disabled in the hosted demo. An operator can configure separate empty owner ledgers for verified Google accounts on an allowlist. Online ordering is restricted to sample shops.
+- API and audio responses stay outside the service-worker cache. The tab stores unfinished bills and interrupted confirmations by shop. The display and speech preferences persist independently in the browser. An already-open app retains edits offline. Saving, fetching balances and first opening a shop need a connection.
+- All 23 language selections include core labels, sample order shortcuts and a Sarvam input route. Some forms and messages remain in English. A localized review can expand the English original. Use a fluent speaker before relying on a new language. Bulbul v4 Flash uses the same Aparna speaker for short answers in Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. With automatic speech detection, replies follow the display language. An explicit speech selection sets the microphone hint and spoken reply independently of the display. Unsupported speech or a failed translation leaves the answer on screen without switching to English audio. Playback is optional. Replaying the same open answer uses its audio buffer. Capture is limited to 30 seconds.
+- Whole-unit quantities only. Each store has one independent counter. A shop supports up to 20 connected guest identities and 40 retained pickup orders. Guests share stock, never private ledgers. Orders use reservations and test payments. Real settlement, refunds, tax invoicing, delivery logistics and voice authentication are outside this demonstration. Use pack variants for different quantities.
+- Photos are separate from the transactionally updated snapshot per shop, 950 KiB limit, 100 recent actions retained and up to 60 shown. Reporting aggregates are separate. The server refuses an oversized write. A long-running commercial rollout needs an archival ledger, backups and a retention policy.
 - Before a real pilot, finish the [staging checks](DEPLOY.md). The synthetic sample demonstrates software behavior. It cannot establish field accuracy or willingness to pay.
