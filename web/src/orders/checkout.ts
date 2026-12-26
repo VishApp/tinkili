@@ -1,4 +1,4 @@
-import { request, CounterError } from './api'
+import { request, CounterError } from '../shared/api'
 
 type PayOrder = { id: string; keyId: string; amount: number; currency: 'INR' }
 type Receipt = {
