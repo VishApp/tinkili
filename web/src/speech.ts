@@ -40,17 +40,22 @@ export class Utterance {
   first = -1
   last = 0
   floor = 0.003
+  speechLevel = 0
   constructor(rate: number) {
     this.rate = rate
   }
   append(chunk: Float32Array) {
     const level = Math.sqrt(chunk.reduce((v, x) => v + x * x, 0) / chunk.length)
     this.chunks.push(chunk)
-    if (level > Math.max(0.006, 2.4 * this.floor)) {
+    // A steady fan can be louder than the initial noise floor after someone speaks.
+    const threshold = Math.max(0.006, 2.4 * this.floor, Math.min(0.035, this.speechLevel * 0.2))
+    if (level > threshold) {
       this.above += chunk.length
       if (this.above >= this.rate * 0.055) {
         if (this.first < 0) this.first = Math.max(0, this.count - this.above)
         this.last = this.count + chunk.length
+        const fraction = Math.min(1, chunk.length / (0.12 * this.rate))
+        this.speechLevel += (level - this.speechLevel) * fraction
       }
     } else {
       this.above = 0
@@ -82,7 +87,9 @@ export function capture(
   onDone: (blob: Blob) => void,
   onError: (error: unknown) => void,
 ) {
-  let stream: MediaStream | undefined, context: AudioContext | undefined, clip: Utterance | undefined
+  let stream: MediaStream | undefined,
+    context: AudioContext | undefined,
+    clip: Utterance | undefined
   let endTimer: number | undefined,
     closed = false
   function stop(keep = false) {
@@ -105,7 +112,12 @@ export function capture(
     context = new AudioContext()
     const resume = context.resume()
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
     })
     if (closed) {
       stream.getTracks().forEach((t) => t.stop())
@@ -117,7 +129,8 @@ export function capture(
     clip = new Utterance(context.sampleRate)
     const recorder = new AudioWorkletNode(context, 'capture')
     recorder.port.onmessage = ({ data }) => {
-      if (!closed && clip?.append(data)) stop(true)
+      if (closed || !clip) return
+      if (clip.append(data)) stop(true)
     }
     stream.getAudioTracks()[0].onended = () => stop(true)
     context.createMediaStreamSource(stream).connect(recorder).connect(context.destination)
