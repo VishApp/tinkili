@@ -6,7 +6,6 @@ import re
 import unicodedata
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
-from math import ceil
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -85,8 +84,12 @@ def total(p):
     return sum(b["qty"] for b in p["batches"])
 
 
-def available(p, day):
+def sellable(p, day):
     return sum(b["qty"] for b in p["batches"] if not b["expiry"] or b["expiry"] >= day)
+
+
+def available(p, day):
+    return max(0, sellable(p, day) - p.get("reserved", 0))
 
 
 def keys_for(p):
@@ -137,7 +140,9 @@ def daily():
     )
 
 
-def start(demo, day):
+def start(demo, day, store_key="lakshmi"):
+    from .locations import STOCK
+
     s = dict(
         revision=0,
         products={},
@@ -150,28 +155,34 @@ def start(demo, day):
         pending={},
         applied=[],
         undo=None,
+        orders={},
+        orderRequests={},
     )
     if not demo:
         return s
-    for id_, name, unit, price, cost, n, aliases, shelf, days in [
-        (
-            "milk",
-            "Milk",
-            "pack",
-            28,
-            25,
-            9,
-            ["blue milk", "milk 500ml", "doodh", "Milma 500 ml"],
-            "B2",
-            3,
-        ),
-        ("bread", "Bread", "loaf", 40, 29, 6, ["white bread"], "B1", 2),
-        ("eggs", "Eggs", "piece", 7, 5, 30, ["egg"], "C1", 10),
-        ("rice", "Rice", "kg", 60, 52, 35, [], "A1", 90),
-        ("tea", "Tea", "box", 120, 95, 8, [], "A2", 120),
-        ("oil", "Coconut oil 500ml", "bottle", 110, 90, 6, [], "C2", 150),
-        ("biscuits", "Biscuits", "pack", 10, 8, 25, ["biscuit"], "D1", 50),
-    ]:
+    s["storeKey"] = store_key
+    for id_, name, unit, price, cost, n, aliases, shelf, days in STOCK.get(
+        store_key,
+        [
+            (
+                "milk",
+                "Milk",
+                "pack",
+                28,
+                25,
+                9,
+                ["blue milk", "milk 500ml", "doodh", "Milma 500 ml"],
+                "B2",
+                3,
+            ),
+            ("bread", "Bread", "loaf", 40, 29, 6, ["white bread"], "B1", 2),
+            ("eggs", "Eggs", "piece", 7, 5, 30, ["egg"], "C1", 10),
+            ("rice", "Rice", "kg", 60, 52, 35, [], "A1", 90),
+            ("tea", "Tea", "box", 120, 95, 8, [], "A2", 120),
+            ("oil", "Coconut oil 500ml", "bottle", 110, 90, 6, [], "C2", 150),
+            ("biscuits", "Biscuits", "pack", 10, 8, 25, ["biscuit"], "D1", 50),
+        ],
+    ):
         s["products"][id_] = dict(
             id=id_,
             name=name,
@@ -184,6 +195,8 @@ def start(demo, day):
             batches=[batch(n, day_after(day, days), cost * 100)],
             since=day_after(day, -30),
         )
+    if store_key != "lakshmi":
+        return s
     for who, kind, balance in [
         ("Asha", "customer", 14000),
         ("Ravi", "supplier", 45000),
@@ -233,7 +246,7 @@ def take(p, n, today):
         if k and b["expiry"]:
             used.append(f"{k} exp. {b['expiry']}")
     p["batches"] = [b for b in p["batches"] if b["qty"]]
-    if not available(p, today):
+    if not sellable(p, today):
         p["outOn"] = today
     return cost, unknown, used
 
@@ -252,15 +265,23 @@ def observed(p, dt):
     return bool(begin and begin <= dt and (not end or dt < end) and dt not in p.get("gaps", []))
 
 
+def forecast(s, p, today, span):
+    dates = [day_after(today, -i) for i in range(1, (7 if span == 2 else 30) + 1)]
+    history = [
+        s["days"][dt]["units"].get(p["id"], 0)
+        for dt in dates
+        if dt in s["days"] and observed(p, dt)
+    ]
+    days, sold = len(history), sum(history)
+    return days, sold, (span * sold + days - 1) // days if days else None
+
+
 def horizon(s, p, today):
-    dates = [day_after(today, -i) for i in range(1, 8) if observed(p, day_after(today, -i))]
-    days = len(dates)
-    if days <= 0:
+    days, sold, target = forecast(s, p, today, 2)
+    if target is None:
         return 0, "Wait for a full day of in-stock sales before estimating demand."
-    sold = sum(s["days"].get(dt, {}).get("units", {}).get(p["id"], 0) for dt in dates)
     rate = sold / days
     have = available(p, today)
-    target = ceil(2 * rate)
     return max(0, target - have), f"{sold} sold in {days} full days · {rate:.2f}".rstrip(
         "0"
     ).rstrip(".") + f"/day. Two days need {target}. {have} available."
@@ -276,6 +297,9 @@ def report(s, day, period):
     }
     result.update(
         sales=sum(d["sales"] for d in ds),
+        pickups=sum(d.get("pickups", 0) for d in ds),
+        pickupRevenue=rupees(sum(d.get("pickupRevenue", 0) for d in ds)),
+        online=rupees(sum(d.get("online", 0) for d in ds)),
         profitKnown=not any(d["unknown"] for d in ds),
         start=begin,
         end=day,
@@ -301,8 +325,48 @@ def report(s, day, period):
     return result
 
 
+def recent_requests(r, day):
+    return sum(n for dt, n in r["dates"].items() if day_after(day, -6) <= dt <= day)
+
+
+def shared_on(p, day):
+    when = p.get("sharedOn")
+    if when and day_after(day, -6) <= when <= day and available(p, day):
+        return when
+
+
+def requested_item(s, ref, day):
+    p = product(s, ref)
+    check(
+        shared_on(p, day)
+        or any(recent_requests(s["demand"][key], day) for key in keys_for(p) if key in s["demand"]),
+        "Choose a recently requested pack.",
+    )
+    check(available(p, day), "This pack is out of stock. Check stock before sharing.")
+    return p
+
+
+def demand_by_pack(s, day):
+    packs = {key: p for p in s["products"].values() for key in keys_for(p)}
+    grouped = {}
+    for key, r in s["demand"].items():
+        p = packs.get(key)
+        shared = shared_on(p, day) if p else None
+        n = recent_requests(r, day)
+        if not (n or shared):
+            continue
+        label = p["name"] if p else r["name"]
+        entry = grouped.setdefault(
+            norm(label),
+            dict(name=label, count=0, last="", item=p["id"] if p else None, sharedOn=shared),
+        )
+        entry["count"] += n
+        entry["last"] = max(entry["last"], max(r["dates"]))
+    return list(grouped.values())
+
+
 def view(s, day):
-    products, buy, insights, requests = [], [], [], []
+    products, buy, insights = [], [], []
     reports = {k: report(s, day, k) for k in ("day", "week", "month")}
     for k, p in s["products"].items():
         stock = available(p, day)
@@ -319,10 +383,12 @@ def view(s, day):
                     for field in ("id", "name", "unit", "aliases", "barcode", "shelf")
                 },
                 "price": rupees(p["price"]),
+                "photo": p.get("photo"),
                 "cost": rupees(p["cost"] or 0),
                 "costKnown": p["cost"] is not None,
                 "qty": stock,
-                "expired": total(p) - stock,
+                "expired": total(p) - sellable(p, day),
+                "reserved": p.get("reserved", 0),
                 "suggested": want,
                 "reason": reason,
                 "watch": watch,
@@ -376,20 +442,19 @@ def view(s, day):
                         qty=0,
                     )
                 )
-    for k, r in s["demand"].items():
-        n = sum(n for dt, n in r["dates"].items() if day_after(day, -6) <= dt <= day)
-        if n:
-            requests.append(dict(name=r["name"], count=n, last=max(r["dates"])))
-            if n >= 3:
-                insights.append(
-                    dict(
-                        id=k,
-                        kind="demand",
-                        title=f"Customers asked for {r['name']}",
-                        reason=f"{n} recorded requests in 7 days. Consider a small trial.",
-                        qty=n,
-                    )
+    requests = demand_by_pack(s, day)
+    for r in requests:
+        p = s["products"].get(r["item"])
+        if r["count"] >= 3 and not (p and available(p, day)):
+            insights.append(
+                dict(
+                    id=norm(r["name"]),
+                    kind="demand",
+                    title=f"Customers asked for {r['name']}",
+                    reason=f"{r['count']} recorded requests in 7 days. Consider a small trial.",
+                    qty=r["count"],
                 )
+            )
     accounts = []
     for a in s["accounts"].values():
         accounts.append({**a, "balance": rupees(a["balance"])})
