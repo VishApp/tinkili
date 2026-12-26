@@ -154,6 +154,10 @@ try {
   assert.equal(plans[8].context.scope, 'customer')
   assert.equal(plans[9].kind, 'answer')
   assert.equal(plans[9].tab, 'stock')
+  const heading = await page.locator('.answer-heading h1').boundingBox()
+  const audio = await listen.boundingBox()
+  assert(heading.x + heading.width <= audio.x && audio.width >= 44 && audio.height >= 44)
+  assert.equal(await button('Done').count(), 0)
   await page.getByRole('main').getByRole('heading', { name: plans[9].title, exact: true }).waitFor()
   await turn()
   await turn()
@@ -164,6 +168,17 @@ try {
   assert.doesNotMatch(await page.locator('main').innerText(), /new transcript|Use transcript/)
   assert.equal(plays, 0)
   assert.deepEqual(inputs.map((input) => input.text), questions)
+  const slowAudio = Promise.withResolvers()
+  await page.route('**/api/listen', async (route) => {
+    await slowAudio.promise
+    await route.fulfill({ json: { audio: reply } })
+  }, { times: 1 })
+  const loading = page.waitForRequest(origin + '/api/listen')
+  await listen.click()
+  await loading
+  await button('Cancel audio').click()
+  await listen.waitFor()
+  slowAudio.resolve()
   for (let i = 0; i < 2; i++) {
     await listen.click()
     expected.push('play', 'ended')
@@ -210,6 +225,7 @@ try {
   await page.getByText('Listening…', { exact: true }).waitFor()
   assert(await button('Confirm').isDisabled())
   await delayed
+  assert.equal(await listen.count(), 0)
   assert(await button('Confirm').isDisabled())
   await main.getByRole('button', { name: 'Cancel', exact: true }).click()
   release.resolve()
