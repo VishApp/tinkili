@@ -32,7 +32,7 @@ for _ in {1..50}; do
   sleep .2
 done
 kill -0 "$server"
-(cd web && npm run test:browser -- "$base" && npm run test:pickup -- "$base" && node tests/photos.mjs "$base" && node tests/discovery.mjs "$base" && node tests/market.mjs "$base")
+(cd web && npm run test:browser -- "$base" && npm run test:pickup -- "$base" && node tests/photos.mjs "$base" && node tests/discovery.mjs "$base" && node tests/market.mjs "$base" && node tests/counter-receipts.mjs "$base")
 kill "$server"
 wait "$server" || true
 server=""
