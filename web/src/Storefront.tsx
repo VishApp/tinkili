@@ -1,6 +1,6 @@
-import { useWords } from './ui'
-import { Preferences } from './Preferences'
-import { Bird, Icon } from './Art'
+import { useWords } from './shared/ui'
+import { Preferences } from './shared/Preferences'
+import { Bird, Icon } from './shared/Art'
 
 export type View = 'start' | 'customer' | 'shopkeeper' | 'orders'
 export type SwitchView = (view: View) => void
