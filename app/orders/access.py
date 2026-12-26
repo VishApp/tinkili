@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException
 
 from app.platform import auth, invites
+from app.shop.demo_catalogue import hydrate_demo_labels
 from app.shop.domain import RuleError, start
 
 from .lifecycle import OrderError, expire
@@ -31,6 +32,8 @@ def transact(request, user, operation):
         now = request.app.state.clock()
         if s is None:
             s = start(True, now.date().isoformat(), user.store_key)
+        elif user.demo:
+            hydrate_demo_labels(s)
         s.setdefault("orders", {})
         s.setdefault("orderRequests", {})
         if "orderArchive" not in s:
