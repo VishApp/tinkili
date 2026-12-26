@@ -8,7 +8,8 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from app import learning, store, usage
+from app.assistant import learning
+from app.platform import store, usage
 
 SHOP = "demo-" + "1" * 64
 OTHER = "owner-" + "2" * 64
