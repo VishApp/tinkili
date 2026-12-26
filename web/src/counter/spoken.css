@@ -1,16 +1,47 @@
-.spoken {
-  display: flex;
+.answer-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  column-gap: 10px;
+  container-type: inline-size;
 }
-.spoken button {
-  flex: none;
-  border-radius: 22px;
-  padding: 6px 14px;
+.answer-heading h1 {
+  min-width: 0;
+  text-wrap: balance;
+}
+.spoken {
+  min-width: 88px;
+  padding-inline: 12px;
+  border-radius: 24px;
   font-size: 14px;
+  line-height: 1.4;
   color: var(--a-key);
   background: var(--a-wash);
 }
-.spoken button:hover {
+.spoken:hover {
   background: var(--a-hue);
+}
+.spoken[data-loading] svg {
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  padding: 2px;
+  animation: loading-audio 1s linear infinite;
+}
+@keyframes loading-audio {
+  to { transform: rotate(360deg); }
+}
+.spoken-error {
+  grid-column: 1 / -1;
+  padding-top: 6px;
+  color: var(--a-danger);
+}
+@container (max-width: 307px) {
+  .spoken {
+    min-width: 44px;
+    padding: 0;
+  }
+  .spoken span {
+    display: none;
+  }
 }
