@@ -862,3 +862,25 @@ label.row:has(.update-language) {
 .guide-progress bdi {
   font-weight: 650;
 }
+
+.save-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: var(--a-positive);
+  color: var(--a-good);
+  font-size: 14px;
+  font-weight: 620;
+}
+.save-notice p {
+  margin-top: 2px;
+  font-weight: 500;
+}
+.save-notice .link {
+  flex: none;
+  color: inherit;
+  padding-inline: 5px;
+}
