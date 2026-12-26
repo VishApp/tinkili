@@ -1,7 +1,19 @@
 from datetime import date
 
 from app.reports import balances
-from app.shop.domain import check, day_after, forecast, money, product, rs, rupees, view
+from app.shop.domain import (
+    check,
+    day_after,
+    demand_by_pack,
+    forecast,
+    money,
+    product,
+    rs,
+    rupees,
+    view,
+)
+
+from .periods import SPANS
 
 
 def _sales_insight(s, r, period, topic):
@@ -60,6 +72,11 @@ def _restock(s, products, day, span):
         summary = "Add products and record sales before estimating demand."
     elif all(point["value"] is None for point in series):
         summary = "No estimate yet. Record a full day of in-stock sales first."
+    elif span == 1 and needed:
+        picks = ", ".join(
+            f"{point['label']} × {point['value']}" for point in series[: min(needed, 3)]
+        )
+        summary = f"Buy {picks}" + (f" and {needed - 3} more items." if needed > 3 else ".")
     elif len(series) == 1 and needed:
         summary = f"{series[0]['label']} needs about {series[0]['value']} more. Buy in stages."
     elif needed:
@@ -96,14 +113,15 @@ def _inventory(s, products, day, span):
     if len(rows) == 1:
         summary = f"{rows[0]['name']} · {rows[0]['available']} available."
     missing = sum(x["buy"] is None for x in rows)
+    window = "the next day" if span == 1 else f"the next {span} days"
     if needed:
         picks = ", ".join(f"{x['name']} × {x['buy']}" for x in needed[:3])
         others = f" and {len(needed) - 3} more" if len(needed) > 3 else ""
-        plan = f"For the next {span} days, buy {picks}{others}."
+        plan = f"For {window}, buy {picks}{others}."
     elif missing == len(rows):
         plan = "Record a full day of in-stock sales before estimating demand."
     else:
-        plan = f"Enough for the next {span} days on items with recorded sales history."
+        plan = f"Enough for {window} on items with recorded sales history."
     lines = [summary, plan]
     if 0 < missing < len(rows):
         lines.append(f"No full day of sales history for {missing} of these products.")
@@ -186,7 +204,9 @@ def answer(s, a, day, lang="en"):
         "bills",
     ):
         extra["context"] = {"kind": t, "period": period, **({"item": p["id"]} if p else {})}
-    span = {"day": 2, "week": 7, "month": 30}[period]
+    span = a.get("horizon", {"day": 2, "week": 7, "month": 30}[period])
+    if span == 1:
+        extra["context"]["horizon"] = span
     if t == "inventory":
         title = "Stock & restock"
         lines, extra["stockRows"] = _inventory(s, products, day, span)
@@ -204,15 +224,24 @@ def answer(s, a, day, lang="en"):
         ]
     elif t == "expiry":
         title = "Expiry by batch"
+        start, end = None, None
+        if "period" in a:
+            start = day
+            end = day_after(day, {"day": 0, "week": 6, "month": 29}[period])
+            title += f" · {day}" if day == end else f" · {day} to {end}"
         lines = [
             f"{b['expiry']} · {x['name']} × {b['qty']}"
             + (" · expired" if b["expiry"] < day else "")
             for x in products
             for b in x["batches"]
-            if b["expiry"]
+            if b["expiry"] and b["qty"] and (not start or start <= b["expiry"] <= end)
         ]
         lines.sort()
-    elif t == "restock" and period in ("week", "month"):
+        if not lines:
+            lines = [
+                "No recorded batch expiry in this period." if start else "No expiry dates recorded."
+            ]
+    elif t == "restock" and span != 2:
         title = f"{span}-day restock estimate"
         lines, extra["insight"] = _restock(s, products, day, span)
     elif t == "restock":
@@ -242,8 +271,15 @@ def answer(s, a, day, lang="en"):
         if len(lines) == 1:
             lines.append("No recently requested packs in stock to share.")
     elif t == "requests":
-        title, tab = "Unfilled requests · 7 days", "requests"
-        lines = [f"{x['name']} · {x['count']} requests" for x in v["requests"] if x["count"]]
+        period = a.get("period", "week")
+        span = SPANS[period]
+        title, tab = "Unfilled requests · " + ("Today" if span == 1 else f"{span} days"), "requests"
+        requests = v["requests"] if span == 7 else demand_by_pack(s, day, span)
+        lines = [
+            f"{x['name']} · {x['count']} " + ("request" if x["count"] == 1 else "requests")
+            for x in requests
+            if x["count"]
+        ]
     elif t == "credit":
         return balances.report(s, a, lang)
     elif t in ("top", "slow", "items_sold", "unsold"):
