@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { request } from './api'
-import type { Plan } from './model'
-import { useWords } from './ui'
+import { request } from '../shared/api'
+import type { Plan } from '../shared/model'
+import { useWords } from '../shared/ui'
 
 export function ReportChart({ chart }: { chart: NonNullable<Plan['chart']> }) {
   const { t } = useWords()
