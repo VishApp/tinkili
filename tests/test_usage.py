@@ -8,7 +8,8 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
-from app import activity, store, usage
+from app.assistant import sarvam
+from app.platform import activity, store, usage
 
 SHOP = "demo-" + "a" * 64
 OTHER = "owner-" + "b" * 64
@@ -164,7 +165,7 @@ def test_voice_to_private_studio_with_provider_failure_and_recovery(tmp_path, mo
     import httpx
     from fastapi.testclient import TestClient
 
-    from app import language, main, studio
+    from app import main, studio
 
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.setenv("TINKILI_MODE", "local")
@@ -187,7 +188,7 @@ def test_voice_to_private_studio_with_provider_failure_and_recovery(tmp_path, mo
             json={"transcript": TEXT, "language_code": "ml-IN"},
         )
 
-    monkeypatch.setattr(language.httpx, "post", upstream)
+    monkeypatch.setattr(sarvam.httpx, "post", upstream)
     clip = io.BytesIO()
     with wave.open(clip, "wb") as out:
         out.setparams((1, 2, 16000, 0, "NONE", "NONE"))
