@@ -276,10 +276,16 @@ function ProductForm({ item: p, requested, product }: { item?: Product; requeste
   )
 }
 
-function Receive({ item: p }: { item: Product }) {
+type Receipt = Extract<Action, { type: 'receive' }>
+export type InventoryRoute = Route & { received?: Receipt }
+
+function Receive({ item: p, received }: { item: Product; received?: Receipt }) {
   const { shop, review } = useCounter(),
     { t } = useWords()
-  const [supplier, set] = useState('')
+  const [supplier, set] = useState(() =>
+    shop.accounts.find((a) => a.kind === 'supplier' && a.id === received?.supplier)?.name
+      ?? received?.supplier ?? '',
+  )
   return (
     <>
       <Title back="item" id={p.id}>
@@ -310,16 +316,18 @@ function Receive({ item: p }: { item: Product }) {
             inputMode="numeric"
             step={1}
             min={1}
+            defaultValue={received?.qty}
             required
           />
           <Field
             label={t('Unit cost') + ' ₹'}
             name="cost"
             type="number"
-            defaultValue={p.costKnown ? p.cost : ''}
+            defaultValue={received?.cost ?? (p.costKnown ? p.cost : '')}
+            required={Boolean(supplier.trim())}
           />
         </div>
-        <Field label={t('Expiry')} name="expiry" type="date" />
+        <Field label={t('Expiry')} name="expiry" type="date" defaultValue={received?.expiry} />
         <Field
           label="Supplier"
           list="supplier"
@@ -334,9 +342,10 @@ function Receive({ item: p }: { item: Product }) {
               label={t('Paid') + ' ₹'}
               name="paid"
               type="number"
-              placeholder={t('Full amount')}
+              defaultValue={received?.paid}
+              required
             />
-            <Field label="Due date" name="due" type="date" />
+            <Field label="Due date" name="due" type="date" defaultValue={received?.due} />
           </div>
         )}
         <ReviewButton />
@@ -457,14 +466,14 @@ function BuyItem({ item: p }: { item: Product }) {
   )
 }
 
-export function Inventory({ route }: { route: Route }) {
+export function Inventory({ route }: { route: InventoryRoute }) {
   const { shop, open } = useCounter(),
     { t } = useWords()
   const { page, id } = route
   const p = shop.products.find((p) => p.id === id)
   if (page === 'new') return <ProductForm requested={id} product={route.product} />
   if (page === 'edit' && p) return <ProductForm item={p} />
-  if (page === 'receive' && p) return <Receive item={p} />
+  if (page === 'receive' && p) return <Receive item={p} received={route.received} />
   if (page === 'item' && p) return <ProductDetails item={p} />
   if (page === 'why' && p) return <BuyItem item={p} />
   const batches = shop.products
