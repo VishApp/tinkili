@@ -1,0 +1,23 @@
+.report-visual .forecast-details > summary {
+  color: var(--a-key);
+  padding-block: 10px;
+  cursor: pointer;
+}
+.report-visual .forecast-details > div {
+  padding-block: 9px;
+  border-top: 1px solid var(--a-line);
+  overflow-wrap: anywhere;
+}
+.forecast-details > div > bdi {
+  font-weight: 670;
+}
+.forecast-note {
+  display: grid;
+  gap: 4px;
+  margin-top: 3px;
+  line-height: 1.45;
+}
+.forecast-note small {
+  color: var(--a-grey);
+  font-size: 13px;
+}
