@@ -1,0 +1,16 @@
+.spoken {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.spoken button {
+  flex: none;
+  border-radius: 22px;
+  padding: 6px 14px;
+  font-size: 14px;
+  color: var(--a-key);
+  background: var(--a-wash);
+}
+.spoken button:hover {
+  background: var(--a-hue);
+}
