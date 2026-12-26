@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Art, Icon } from './Art'
+import { Icon } from './Art'
+import { ProductPhoto, useProductPhoto } from './ProductPhoto'
 import { Catalogue } from './Bills'
 import { type Product, type Action, money, formatDate, total } from './model'
 import {
@@ -49,7 +50,9 @@ export function Suggest({ item }: { item: Product }) {
               disabled={busy}
               onClick={() => review({ type: 'buy', item: item.id, qty: item.suggested })}
             >
-              {english ? 'Add ' + item.suggested + ' once' : '+' + item.suggested + ' · ' + t('Once')}
+              {english
+                ? 'Add ' + item.suggested + ' once'
+                : '+' + item.suggested + ' · ' + t('Once')}
             </button>
           )}
         </>
@@ -61,9 +64,13 @@ export function Suggest({ item }: { item: Product }) {
 export function Home() {
   const { shop, draft, open, nextCustomer } = useCounter(),
     { t, english } = useWords()
-  const idea = shop.insights.find((x) => x.kind === 'restock' || x.kind === 'out') || shop.insights[0]
+  const idea =
+    shop.insights.find((x) => x.kind === 'restock' || x.kind === 'out') || shop.insights[0]
   const p = shop.products.find((p) => p.id === idea?.id)
   const buying = p && (idea?.kind === 'restock' || idea?.kind === 'out')
+  const ready = shop.requests.find(
+    (r) => r.item && !r.sharedOn && shop.products.some((p) => p.id === r.item && p.qty > 0),
+  )
   const sale = draft.sale
   if (sale.items.length)
     return (
@@ -132,7 +139,7 @@ export function Home() {
           </p>
         </div>
         <div className="hero-art">
-          <Art item={p?.name || 'other'} hero />
+          <ProductPhoto sku={p?.id} photo={p?.photo} name={p?.name || 'other'} hero />
         </div>
       </div>
       {buying ? (
@@ -142,22 +149,44 @@ export function Home() {
           {idea ? 'See shop insights' : t('New item')}
         </button>
       )}
-      <div className="hint">
-        <Icon name="mic" size={16} />
-        <span className="small">
-          {english
-            ? 'Try “Asha paid ₹60” or “2 milk, 1 bread”'
-            : '“2 ' + t('Milk') + ', 1 ' + t('Bread') + '” · “' + t('Milk') + ' ' + t('Price') + '”'}
-        </span>
-      </div>
+      {ready ? (
+        <button className="stock-lead" onClick={() => open('outreach', ready.item!)}>
+          <Icon name="magic" size={18} />
+          <span className="grow">{ready.name} is in stock · Share update</span>
+          <Icon name="go" size={16} />
+        </button>
+      ) : (
+        <div className="hint">
+          <Icon name="mic" size={16} />
+          <span className="small">
+            {english
+              ? 'Try “Asha paid ₹60” or “2 milk, 1 bread”'
+              : '“2 ' +
+                t('Milk') +
+                ', 1 ' +
+                t('Bread') +
+                '” · “' +
+                t('Milk') +
+                ' ' +
+                t('Price') +
+                '”'}
+          </span>
+        </div>
+      )}
     </>
   )
 }
 
-function ProductForm({ item: p }: { item?: Product }) {
-  const { review } = useCounter(),
+function ProductForm({ item: p, requested, product }: { item?: Product; requested?: string; product?: Route['product'] }) {
+  const { review, busy } = useCounter(),
     { t } = useWords()
-  function submit(form: HTMLFormElement) {
+  const picture = useProductPhoto({
+    photo: p?.photo,
+    name: p?.name ?? product?.name ?? requested ?? 'Product',
+    disabled: busy,
+  })
+  async function submit(form: HTMLFormElement) {
+    if (picture.locked || busy) return
     const { value, number } = fieldData(form)
     const fields: Action & { type: 'product' } = { type: 'product', item: p?.id }
     if (!p || value('name') !== p.name) fields.name = value('name')
@@ -171,9 +200,13 @@ function ProductForm({ item: p }: { item?: Product }) {
       .split(',')
       .map((alias) => alias.trim())
       .filter(Boolean)
-    if (aliases.join(',') !== p?.aliases.join(',') && (p || aliases.length)) fields.aliases = aliases
-    if (value('expiry') && value('expiry') !== p?.batches[0]?.expiry) fields.expiry = value('expiry')
-    review(fields)
+    if (aliases.join(',') !== p?.aliases.join(',') && (p || aliases.length))
+      fields.aliases = aliases
+    if (value('expiry') && value('expiry') !== p?.batches[0]?.expiry)
+      fields.expiry = value('expiry')
+    const updated = await picture.stage()
+    if (!updated || !form.isConnected || form.closest('[hidden]')) return
+    review({ ...fields, ...updated })
   }
   return (
     <>
@@ -182,14 +215,15 @@ function ProductForm({ item: p }: { item?: Product }) {
       </Title>
       <form
         className="stack"
+        inert={picture.uploading}
         onSubmit={(e) => {
           e.preventDefault()
-          submit(e.currentTarget)
+          void submit(e.currentTarget)
         }}
       >
         <div className="pair">
-          <Field label={t('Name')} name="name" required defaultValue={p?.name} />
-          <Field label="Pack / unit" name="unit" placeholder="500 ml" defaultValue={p?.unit} />
+          <Field label={t('Name')} name="name" required defaultValue={p?.name ?? product?.name ?? requested} />
+          <Field label={t('Pack / unit')} name="unit" placeholder="500 ml" defaultValue={p?.unit ?? product?.unit} />
         </div>
         <div className="pair">
           <Field
@@ -198,42 +232,45 @@ function ProductForm({ item: p }: { item?: Product }) {
             type="number"
             required
             min={0.01}
-            defaultValue={p?.price}
+            defaultValue={p?.price ?? product?.price}
           />
           <Field
-            label="Unit cost ₹"
+            label={t('Unit cost') + ' ₹'}
             name="cost"
             type="number"
-            defaultValue={p?.costKnown ? p.cost : ''}
+            defaultValue={p?.costKnown ? p.cost : product?.cost ?? ''}
           />
         </div>
+        {picture.field}
         <div className="pair">
           <Field
-            label={p ? 'Count on hand' : 'Opening stock'}
+            label={t(p ? 'Count on hand' : 'Opening stock')}
             name="qty"
             type="number"
             step={1}
             inputMode="numeric"
-            defaultValue={p?.qty ?? 0}
+            defaultValue={p?.qty ?? product?.qty ?? 0}
           />
           <Field label={t('Shelf')} name="shelf" placeholder="B2" defaultValue={p?.shelf} />
         </div>
         <Field
-          label="Also called · separate with commas"
+          label={t('Also called · separate with commas')}
           name="aliases"
           placeholder="Blue milk, Milma"
           defaultValue={p?.aliases.join(', ')}
         />
-        <Field label="Barcode" name="barcode" defaultValue={p?.barcode} />
+        <Field label={t('Barcode')} name="barcode" defaultValue={p?.barcode} />
         {(!p || p.batches.length === 1) && (
           <Field
             label={t('Expiry')}
             type="date"
             name="expiry"
-            defaultValue={p?.batches[0]?.expiry ?? ''}
+            defaultValue={p?.batches[0]?.expiry ?? product?.expiry ?? ''}
           />
         )}
-        <ReviewButton />
+        <ReviewButton disabled={picture.locked}>
+          {picture.uploading ? t('Uploading photo…') : t('Review changes')}
+        </ReviewButton>
       </form>
     </>
   )
@@ -276,7 +313,7 @@ function Receive({ item: p }: { item: Product }) {
             required
           />
           <Field
-            label="Unit cost ₹"
+            label={t('Unit cost') + ' ₹'}
             name="cost"
             type="number"
             defaultValue={p.costKnown ? p.cost : ''}
@@ -293,7 +330,12 @@ function Receive({ item: p }: { item: Product }) {
         {datalist('supplier', shop)}
         {supplier.trim() && (
           <div className="pair">
-            <Field label={t('Paid') + ' ₹'} name="paid" type="number" placeholder={t('Full amount')} />
+            <Field
+              label={t('Paid') + ' ₹'}
+              name="paid"
+              type="number"
+              placeholder={t('Full amount')}
+            />
             <Field label="Due date" name="due" type="date" />
           </div>
         )}
@@ -310,14 +352,19 @@ function ProductDetails({ item: p }: { item: Product }) {
     <>
       <Title back="stock">{t(p.name)}</Title>
       <div className="line">
-        <Art item={p.name} />
+        <span className={p.photo ? 'tk-detail-pic' : undefined}>
+          <ProductPhoto sku={p.id} photo={p.photo} name={p.name} />
+        </span>
         <span className="grow">
           {p.unit}
-          <small>{[p.shelf && t('Shelf') + ' ' + p.shelf, p.barcode].filter(Boolean).join(' · ')}</small>
+          <small>
+            {[p.shelf && t('Shelf') + ' ' + p.shelf, p.barcode].filter(Boolean).join(' · ')}
+          </small>
         </span>
         <b>{money(p.price)}</b>
       </div>
       <DataRow label={t('Stock')}>{p.qty}</DataRow>
+      {Boolean(p.reserved) && <DataRow label="Reserved for pickup">{p.reserved}</DataRow>}
       <DataRow label="Unit cost">{p.costKnown ? money(p.cost) : 'Unknown'}</DataRow>
       {p.aliases.length > 0 && <DataRow label="Also called">{p.aliases.join(', ')}</DataRow>}
       <div className="actionrow">
@@ -365,6 +412,7 @@ function BuyItem({ item: p }: { item: Product }) {
       </Title>
       <div className="noterow">{p.reason}</div>
       <DataRow label={t('Stock')}>{p.qty}</DataRow>
+      {Boolean(p.reserved) && <DataRow label="Reserved for pickup">{p.reserved}</DataRow>}
       <DataRow label={t('Buy')}>{p.suggested}</DataRow>
       {p.watch && (
         <span className="label positive">
@@ -372,7 +420,9 @@ function BuyItem({ item: p }: { item: Product }) {
           {t('Tracking')}
         </span>
       )}
-      <p className="small">Tracking adjusts the list as stock changes. No order goes to a supplier.</p>
+      <p className="small">
+        Tracking adjusts the list as stock changes. No order goes to a supplier.
+      </p>
       <Suggest item={p} />
       <form
         className="row"
@@ -412,7 +462,8 @@ export function Inventory({ route }: { route: Route }) {
     { t } = useWords()
   const { page, id } = route
   const p = shop.products.find((p) => p.id === id)
-  if (page === 'new' || (page === 'edit' && p)) return <ProductForm item={p} />
+  if (page === 'new') return <ProductForm requested={id} product={route.product} />
+  if (page === 'edit' && p) return <ProductForm item={p} />
   if (page === 'receive' && p) return <Receive item={p} />
   if (page === 'item' && p) return <ProductDetails item={p} />
   if (page === 'why' && p) return <BuyItem item={p} />
@@ -446,7 +497,7 @@ export function Inventory({ route }: { route: Route }) {
           {batches.map(({ product: p, qty, expiry }, index) => (
             <Entry
               key={index}
-              icon={<Art item={p.name} />}
+              icon={<ProductPhoto sku={p.id} photo={p.photo} name={p.name} />}
               title={t(p.name) + ' · ' + qty}
               description={[p.shelf, p.unit].filter(Boolean).join(' · ')}
               end={
@@ -472,7 +523,13 @@ export function Inventory({ route }: { route: Route }) {
             {shop.buy.map((b) => (
               <Entry
                 key={b.id}
-                icon={<Art item={b.name} />}
+                icon={
+                  <ProductPhoto
+                    sku={b.id}
+                    photo={shop.products.find((product) => product.id === b.id)?.photo}
+                    name={b.name}
+                  />
+                }
                 title={t(b.name)}
                 description={b.watch ? t('Tracking') : t('Once')}
                 end={b.qty}
