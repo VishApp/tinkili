@@ -6,13 +6,112 @@ import re
 from app.platform import activity
 from app.reports import item_sales
 
-from . import language, learning, questions, sarvam
+from . import language, learning, questions, receiving, sarvam
 from .schemas import Plan
 
 
 def normalize(text):
     raw = " ".join(sarvam.digits(text).casefold().strip(" .?!।").split())
     return raw.replace("thirty days", "30 days").replace("seven days", "7 days")
+
+
+def command(turn, public, day, previous):
+    """Resolve explicit operations before a question, remembered report or active bill."""
+    raw = normalize(turn.text).replace("’", "'")
+    if previous and receiving.cancelled(raw):
+        return {"type": "discard_receipt"}
+    if re.search(r"\b(?:damaged|leaked|reject(?:ed)?|short delivery)\b", raw):
+        return questions.clarify(
+            "How many sellable units actually arrived? Enter only those in Receive stock. "
+            "Damaged units aren’t tracked separately."
+        )
+    if re.search(
+        r"\b(?:don'?t|do not|never|didn't|cannot|can't|shouldn't|not to|if|suppose|imagine|"
+        r"maybe|might|already|avoid)\b.*\b(?:add|bill|sell|buy|receive|stock|arrive|"
+        r"payment|paid|save|delivery|order|remove|change|set|create|record)\w*\b|"
+        r"(?:जोड़ना मत|मत जोड़|ചേർക്കേണ്ട|ചേർക്കരുത്)",
+        raw,
+    ):
+        return questions.clarify(
+            "Nothing changed. Say what actually arrived or ask for current stock."
+        )
+    if re.search(
+        r"\b(?:write off|return(?:s|ed)?|refund|discount|invoice|other branch|"
+        r"other shop|another shop|delete all|net profit|cash drawer|electricity)\b",
+        raw,
+    ):
+        return questions.clarify("I can’t apply that request. No records have changed.")
+    if re.search(
+        r"^(?:did|when|have|has|was|were|how many)\b.*\b(?:arrive|received|come in|arrived|delivered)\b",
+        raw,
+    ) and not re.search(r"\borders?\b", raw):
+        return questions.clarify(
+            "Check History for past deliveries. For current quantities, ask what’s in stock."
+        )
+    receipt = receiving.turn(turn.text, public["products"], public["accounts"], day, previous)
+    if receipt:
+        return receipt
+    if (
+        previous
+        and not language.is_question(turn.text)
+        and not re.match(
+            r"^(?:bill|sell|sold|sale|show|list|today|stock|price|sales|profit|who|open|orders)\b",
+            raw,
+        )
+    ):
+        return questions.clarify(
+            "A delivery is open. Give the corrected quantity, or cancel it first."
+        )
+    if turn.guide:
+        return None
+    text = re.sub(r"^(?:(?:can|could|would|will) you )?(?:please |kindly )?", "", raw)
+    if re.match(r"^(?:close|resolve|decline) .*\bcredit request\b", text):
+        return questions.clarify("Open Credit and choose the exact pending request to close.")
+    if re.match(r"^remind\b", text):
+        return questions.clarify("I can show due dates in Credit. I can’t send a reminder.")
+    if re.match(r"^collect\b", text):
+        return questions.clarify("To record a payment, say who paid, the amount and how they paid.")
+    if re.search(r"\b(?:purchase|buying|unit) cost (?:is|was|to)\b", text):
+        return questions.clarify(
+            "For a new delivery, say the product, quantity and cost per unit. "
+            "For a catalogue correction, use Edit in Stock."
+        )
+    if re.match(r"^i need .+\b(?:stock|inventory)\b", text) and re.search(
+        r"\d", language.normalize(text)
+    ):
+        return questions.clarify("Did stock arrive, or should I put this on the buy list?")
+    if re.fullmatch(r"undo (?:the )?last sale", text) and (
+        not public["history"] or not public["history"][0]["title"].startswith("Sale · ")
+    ):
+        return questions.clarify("The last change wasn’t a sale. Check History before undoing it.")
+    if re.match(r"^(?:add |i need )", text) and not turn.draft:
+        if re.fullmatch(r"(?:add|i need) .+", text) and not re.search(
+            r"\b(?:to|for|from|price|cost|new|product|item|bill|cash|upi|credit|report|list)\b",
+            text,
+        ):
+            try:
+                cat = language.Catalog(public["products"], public["accounts"])
+                if language._sale(re.sub(r"^i need ", "", language.normalize(text)), cat):
+                    return questions.clarify(
+                        "Is this for a bill, a delivery or the buy list? Say “bill”, “received” or “buy” with the items."
+                    )
+            except language._Unclear as exc:
+                return questions.clarify(str(exc))
+    if re.match(r"^(?:add|put|remove|buy|set|change|update|watch|sell|bill|record) ", text):
+        try:
+            cat = language.Catalog(public["products"], public["accounts"])
+            wording = language.normalize(text)
+            if re.search(r"\b(?:list|stock|inventory)\b", text):
+                return language._inventory(wording, cat) or questions.clarify(
+                    "Say “received 5 milk” to add stock, “set stock of milk to 5” for a count, or “buy 5 milk” for the list."
+                )
+            if re.match(r"^(?:sell|bill|set|update|change|watch) ", text) and text != raw:
+                return language._parse(wording, cat) or questions.clarify(
+                    "Check the item and quantity."
+                )
+        except language._Unclear as exc:
+            return questions.clarify(str(exc))
+    return None
 
 
 def select(turn: Plan, text, public, db, shop_id, key, charge):
