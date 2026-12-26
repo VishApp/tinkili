@@ -7,8 +7,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import auth, domain, language, main, spoken
-from app.answers import answer
+from app import main
+from app.assistant import language, sarvam, spoken
+from app.platform import auth
+from app.reports.answers import answer
+from app.shop import domain
 
 DAY = "2026-12-26"
 
@@ -119,7 +122,7 @@ def test_local_summary_reconciles_online_and_collections(lang):
     )
     result = answer(state, {"topic": "revenue"}, DAY, lang)
     text = "\n".join([result["title"], *result["lines"]])
-    assert language._numbers(text) == ["1", "96", "7", "16", "20", "24", "36", "61"]
+    assert sarvam.numbers(text) == ["1", "96", "7", "16", "20", "24", "36", "61"]
     original = result.get("original", text)
     assert "1 bill\n" in original and "known costs only" in original
     if lang != "en":
@@ -139,7 +142,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TINKILI_MODE", "local")
     monkeypatch.setenv("TINKILI_DB", str(tmp_path / "spoken.sqlite"))
     monkeypatch.setenv("SARVAM_API_KEY", "test-voice")
-    monkeypatch.setattr(language.httpx, "post", no_provider)
+    monkeypatch.setattr(sarvam.httpx, "post", no_provider)
     with TestClient(main.app) as client:
         yield client
 
@@ -181,7 +184,7 @@ def test_voice_detection_and_explicit_hint(client, monkeypatch, hint, upstream, 
             json={"language_code": detected, "transcript": "  2 milk  "},
         )
 
-    monkeypatch.setattr(language.httpx, "post", post)
+    monkeypatch.setattr(sarvam.httpx, "post", post)
     response = client.post(
         "/api/voice",
         files={"audio": ("order.wav", clip.getvalue(), "audio/wav")},
@@ -233,7 +236,7 @@ def test_english_item_reply_uses_aparna_and_only_the_new_answer(client, monkeypa
         assert kwargs["json"]["text"] == ticket["text"]
         return httpx.Response(200, request=httpx.Request("POST", url), json={"audios": []})
 
-    monkeypatch.setattr(language.httpx, "post", post)
+    monkeypatch.setattr(sarvam.httpx, "post", post)
     assert client.post("/api/listen", json=ticket).status_code == 503
 
 
@@ -246,7 +249,7 @@ def test_translation_bridge_uses_speech_language_only_for_input(client, monkeypa
             200, request=httpx.Request("POST", url), json={"translated_text": "Today's sales"}
         )
 
-    monkeypatch.setattr(language.httpx, "post", post)
+    monkeypatch.setattr(sarvam.httpx, "post", post)
     result = client.post(
         "/api/plan",
         json={"revision": 0, "inputLang": "ur-IN", "lang": "ml-IN", "text": "آج کی فروخت"},
@@ -269,7 +272,7 @@ def test_listening_is_optional_and_does_not_replace_a_pending_review(client):
 
 
 def test_payment_review_does_not_speak_or_translate_account_details(client, monkeypatch):
-    monkeypatch.setattr(language, "translate", lambda *args: pytest.fail("Private review translated"))
+    monkeypatch.setattr(sarvam, "translate", lambda *args: pytest.fail("Private review translated"))
     for lang in ("en", "ml"):
         review = plan(client, "Asha paid 60", lang)
         assert review["kind"] == "review" and review["action"]["type"] == "payment"
@@ -322,12 +325,12 @@ def test_only_supported_translated_languages_are_offered():
         ta="விற்பனை",
         te="అమ్మకాలు",
     )
-    for code in language.LANGUAGES:
+    for code in sarvam.LANGUAGES:
         translated = dict(
             kind="answer", title=labels.get(code, "Sales"), lines=["₹96"], original="Sales\n₹96"
         )
         plan = spoken.offer(translated, code, user, "test")
-        if code in language.DIRECT:
+        if code in sarvam.DIRECT:
             assert plan["speech"]["lang"] == code + "-IN"
         else:
             assert "speech" not in plan
@@ -365,7 +368,7 @@ def test_valid_ticket_budgets_before_provider_and_returns_only_wav(client, monke
         return httpx.Response(200, request=httpx.Request("POST", url), json={"audios": [sample]})
 
     monkeypatch.setattr(main.app.state.db, "charge", lambda uid, ip, n: events.append(n))
-    monkeypatch.setattr(language.httpx, "post", post)
+    monkeypatch.setattr(sarvam.httpx, "post", post)
     response = client.post("/api/listen", json=ticket)
     assert response.json() == {"audio": sample}
     assert response.headers["Cache-Control"] == "no-store"
@@ -377,7 +380,7 @@ def test_budget_denial_and_provider_failure_do_not_alter_review(client, monkeypa
     monkeypatch.setattr(main.store, "UID_CALLS", 0)
     assert client.post("/api/listen", json=ticket).status_code == 429
     monkeypatch.setattr(main.store, "UID_CALLS", 1)
-    monkeypatch.setattr(language, "_post", lambda *args, **kwargs: {"audios": ["not a WAV"]})
+    monkeypatch.setattr(sarvam, "post", lambda *args, **kwargs: {"audios": ["not a WAV"]})
     assert client.post("/api/listen", json=ticket).status_code == 503
     assert client.post("/api/confirm", json={"token": review["token"]}).status_code == 200
 
