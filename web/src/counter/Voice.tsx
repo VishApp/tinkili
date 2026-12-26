@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Bird, Icon, silk } from '../shared/Art'
 import { Preferences, useSettings } from '../shared/Preferences'
 import { StoreChoice } from '../shared/StoreChoice'
-import { capture } from '../shared/speech'
+import { listen, type SpeechInput } from '../shared/deviceSpeech'
 import { setMicActive } from './Spoken'
 import { useCounter, useWords, type Screen } from '../shared/ui'
 import type { SwitchView } from '../Storefront'
@@ -25,7 +25,7 @@ type Props = {
   language: (id: string) => void
   input: (value: string) => void
   submit: () => void
-  voice: (data: Blob, draft: Draft) => Promise<void>
+  voice: (data: SpeechInput, draft: Draft) => Promise<void>
   problem: (error: unknown) => void
   listening: boolean
   transcribing: boolean
@@ -58,9 +58,9 @@ export function Voice({
   useEffect(() => {
     type(false)
   }, [draft.id, page])
-  const { speech } = useSettings()
+  const { speech, device } = useSettings()
   const words = copy[locale.id] ?? copy.en
-  const stop = useRef<ReturnType<typeof capture> | undefined>(undefined)
+  const stop = useRef<ReturnType<typeof listen> | undefined>(undefined)
 
   function cancel() {
     stop.current?.()
@@ -69,7 +69,7 @@ export function Voice({
     recording(false)
     setPhase('ready')
   }
-  useLayoutEffect(cancel, [draft.id, shop.shopId, locale.id, speech, blocked, page, turn])
+  useLayoutEffect(cancel, [draft.id, shop.shopId, locale.id, speech, device, blocked, page, turn])
   useEffect(() => {
     if (phase !== 'on') return
     const start = Date.now()
@@ -103,7 +103,7 @@ export function Voice({
 
   function begin() {
     if (document.hidden || blocked || busy || listening) return
-    if (!shop.voice) {
+    if (!device && !shop.voice) {
       type(true)
       problem(new Error('Voice isn’t configured. Type your command below.'))
       return
@@ -113,11 +113,13 @@ export function Voice({
     recording(true)
     setPhase('opening')
     count(0)
-    stop.current = capture(
+    stop.current = listen(
+      device,
+      speech,
       () => setPhase('on'),
-      (blob) => {
+      (data) => {
         cancel()
-        void voice(blob, draft)
+        void voice(data, draft)
       },
       (error) => {
         cancel()
