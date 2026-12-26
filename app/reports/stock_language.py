@@ -252,7 +252,9 @@ def localize(plan, lang, shop, action, day):
     ):
         return plan
     ml = code == "ml"
-    span = {"day": 2, "week": 7, "month": 30}.get(action.get("period", "day"))
+    span = action.get(
+        "horizon", {"day": 2, "week": 7, "month": 30}.get(action.get("period", "day"))
+    )
     if topic in {"units", "units_total"}:
         title, lines = _units(plan, shop, action, day, ml)
     elif not shop["products"]:
