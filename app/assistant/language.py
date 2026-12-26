@@ -109,44 +109,6 @@ def _date(text: str) -> str:
     raise _Unclear("Please give a valid date as YYYY-MM-DD.")
 
 
-_SYNONYMS = {
-    "milk": [
-        "dudh",
-        "doodh",
-        "दूध",
-        "मिल्क",
-        "പാൽ",
-        "പാലിന്റെ",
-        "പാലിൽ",
-        "പാലു",
-        "പാലും",
-        "മിൽക്ക്",
-        "മിൽക്കിന്റെ",
-        "മില്ക്",
-        "മിൽക്കു",
-        "paal",
-        "paalinte",
-    ],
-    "bread": ["breads", "ब्रेड", "ബ്രെഡ്", "ബ്രെഡിന്റെ", "ബ്രെഡും", "ബ്രഡും", "ബ്രഡ്", "ബ്രഡിന്റെ"],
-    "eggs": ["egg", "anda", "ande", "अंडे", "മുട്ട", "മുട്ടയുടെ"],
-    "rice": ["chawal", "चावल", "അരി"],
-    "tea": ["chai", "चाय", "ചായ"],
-    "biscuits": ["biscuit", "biskut", "बिस्कुट", "ബിസ്കറ്റ്"],
-    "bananas": ["banana", "പഴം", "केला"],
-    "tomatoes": ["tomato", "തക്കാളി", "टमाटर"],
-    "onions": ["onion", "സവാള", "प्याज"],
-    "potatoes": ["potato", "ഉരുളക്കിഴങ്ങ്", "आलू"],
-    "milk buns": ["bun", "buns"],
-    "plum cake": ["cake"],
-    "sugar": ["പഞ്ചസാര", "चीनी"],
-    "salt": ["ഉപ്പ്", "नमक"],
-}
-
-
-for source, labels in LABELS.items():
-    for index, key in enumerate(("milk", "bread", "eggs")):
-        _SYNONYMS[key].append(labels[index])
-
 _LABEL_QUERIES = {
     normalize(label): topic
     for row in LABELS.values()
@@ -156,12 +118,14 @@ _LABEL_QUERIES = {
 
 class Catalog:
     def __init__(self, products: list[dict], accounts: list[dict]):
+        from app.shop.locations import product_labels
+
         self.products = products
         self.names = defaultdict(set)
         self.accounts = accounts
         for product in products:
-            name = normalize(product["name"])
-            for alias in (name, *product.get("aliases", []), *_SYNONYMS.get(name, [])):
+            labels = product.get("labels") or product_labels(product)
+            for alias in (product["name"], *product.get("aliases", []), *labels):
                 label = normalize(alias)
                 if not label:
                     continue
@@ -229,8 +193,6 @@ def _line(text: str, cat: Catalog, *, change=False) -> dict | None:
     if not item:
         stripped = re.sub(rf"^(?:{_UNITS})(?: of)? | (?:{_UNITS})$", "", label)
         stripped = re.sub(rf"^({_SIZE}) (?:{_UNITS}) of ", r"\1 ", stripped)
-        stripped = re.sub(r"^milma milk\b", "milma", stripped)
-        stripped = re.sub(r" milma milk$", " milma", stripped)
         item = cat.item(stripped)
         if item and stripped != label:
             unit = next(p["unit"] for p in cat.products if p["id"] == item)
@@ -811,7 +773,10 @@ def _validate(action: dict, cat: Catalog, text: str) -> dict:
         elif k in {"customer", "supplier"}:
             action[k] = cat.account(value, k)
         elif k in {"due", "expiry"}:
-            action[k] = date.fromisoformat(value).isoformat()
+            try:
+                action[k] = date.fromisoformat(value).isoformat()
+            except ValueError:
+                raise _Unclear("Please give a valid date as YYYY-MM-DD.") from None
     if kind == "payment" and (
         ("customer" in action) == ("supplier" in action) or action.get("method") == "credit"
     ):
@@ -826,12 +791,42 @@ def _validate(action: dict, cat: Catalog, text: str) -> dict:
         raise _Unclear("Who should the credit go to?")
     wording = normalize(text)
     if kind == "receive":
+        # Verify each date in its own role before checking the remaining quantities and money.
+        marker = r"\b(expiry|expires?|expiring|best before|due)\b"
+        dates = {}
+
+        def verify_date(match):
+            field = "due" if match[1] == "due" else "expiry"
+            if field in dates:
+                raise _Unclear("Give one date for each delivery detail.")
+            if match[3]:
+                days = int(match[3])
+                if not 0 < days <= 3650:
+                    raise _Unclear("Check the number of days for this delivery.")
+                dates[field] = (_today() + timedelta(days=days)).isoformat()
+            else:
+                dates[field] = _date(match[2])
+            return " "
+
+        wording = re.sub(
+            marker + r"(?: date)?(?: is)?(?: on| by| after| in)?[: ]+"
+            r"(\d{4}-\d\d-\d\d|today|tomorrow|aaj|kal|(\d{1,4}) days?(?: from (?:today|now))?)\b",
+            verify_date,
+            wording,
+        )
+        if re.search(marker + r"|\b\d+ days?\b", wording) or dates != {
+            k: action[k] for k in ("expiry", "due") if k in action
+        }:
+            raise _Unclear("Check the expiry and payment due date for this delivery.")
         product = next(p for p in cat.products if p["id"] == action["item"])
         shelves = re.findall(r"(?<!\w)[a-z]-?\d+(?!\w)", wording)
         if shelves and shelves != [(product.get("shelf") or "").lower().replace(" ", "")]:
             raise _Unclear("Check the delivery shelf in Stock.")
         wording = re.sub(r"(?<!\w)[a-z]-?\d+(?!\w)", "", wording)
-        if not re.search(rf"(?<![\w.]){action['qty']}(?![\w.])", wording):
+        quantity_text = re.sub(
+            rf"(?:\b(?:at|cost|paid|inr)\b|@|₹|\brs\.?)\s*{_MONEY}", " ", wording
+        )
+        if not re.search(rf"(?<![\w.]){action['qty']}(?![\w.])", quantity_text):
             raise _Unclear("How many units arrived?")
         remaining = wording
         for name in sorted(cat.names, key=len, reverse=True):
@@ -842,9 +837,16 @@ def _validate(action: dict, cat: Catalog, text: str) -> dict:
     values = [v for k, v in action.items() if k in _MONEY_FIELDS or k == "qty"]
     values.extend(line["qty"] for line in action.get("items", []))
     extracted = Counter(Decimal(str(v)) for v in values if v)
+    if kind == "receive":
+        if action["qty"] == 0:
+            raise _Unclear("How many units arrived?")
+        if action.get("cost") == 0:
+            extracted[0] += 1
+        if action.get("paid") == 0 and not re.search(r"\b(?:unpaid|paid nothing|on credit)\b", wording):
+            extracted[0] += 1
     if numbers and extracted - numbers:
         raise _Unclear("Please check the numbers and enter quantities and amounts as digits.")
-    if kind == "receive" and not {"expiry", "due"}.intersection(action) and numbers - extracted:
+    if kind == "receive" and numbers - extracted:
         raise _Unclear("Check the delivery quantity and amounts.")
     if kind in {"payment", "sale", "change"}:
         if "due" not in action and numbers - extracted:
