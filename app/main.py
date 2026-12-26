@@ -17,7 +17,16 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.assistant import language, learning, product_guide, routing, sarvam, spoken
+from app.assistant import (
+    language,
+    learning,
+    product_guide,
+    receipt_text,
+    receiving,
+    routing,
+    sarvam,
+    spoken,
+)
 from app.assistant.reports import report_for
 from app.assistant.schemas import Plan
 from app.orders import api as order_api
@@ -310,16 +319,54 @@ def remember(payload: Remember, user: Merchant):
     return {"saved": True}
 
 
+def current_receipt(s, user, b, day):
+    if not b.receipt:
+        return None
+    row = s["pending"].get(user.uid)
+    if (
+        not row or row.get("receipt") != b.receipt or row["day"] != day
+        or row["revision"] != s["revision"] or row["expires"] <= time.time()
+    ):
+        stale()
+    return {**row["action"], "full": True} if row.get("full") else row["action"]
+
+
+def issue_plan(user, b, day, action, response, *, full=False):
+    receipt = secrets.token_urlsafe(24) if action and action["type"] == "receive" else None
+
+    def stage(state):
+        if state is None or state["revision"] != b.revision:
+            stale()
+        current_receipt(state, user, b, day)
+        if action is None:
+            state["pending"].pop(user.uid, None)
+            return state, response
+        row = dict(token=response.get("token"), action=action, day=day,
+                   revision=b.revision, expires=int(time.time()) + 600)
+        if receipt:
+            row["receipt"] = receipt
+            row["full"] = full
+        state["pending"] = {
+            uid: pending for uid, pending in state["pending"].items()
+            if pending["expires"] > time.time() and pending["revision"] == b.revision
+        }
+        state["pending"][user.uid] = row
+        return state, {**response, "receipt": receipt} if receipt else response
+
+    return app.state.db.transact(user.shop_id, stage)
+
+
 @app.post("/api/plan")
 def plan(b: Plan, user: Merchant):
     if (b.text is None) == (b.action is None) or (
-        b.action is not None and (b.draft is not None or b.guide is not None)
-    ):
+        b.action is not None and (b.draft is not None or b.guide is not None or b.receipt)
+    ) or (b.receipt and (b.guide is not None or b.reconsider)):
         raise HTTPException(422, "Send one command at a time.")
     day = now().date().isoformat()
     s = read(user, day)
     route = None
     guided = None
+    full = False
     changed = s["revision"] != b.revision
     if changed and (b.text is None or b.revision > s["revision"]):
         stale()
@@ -334,11 +381,19 @@ def plan(b: Plan, user: Merchant):
         if b.text is not None:
             public = view(s, day)
             normalized = routing.normalize(b.text)
+            previous = current_receipt(s, user, b, day)
+            command = None if b.reconsider else routing.command(b, public, day, previous)
+            activity.route("local")
+            if command and command["type"] == "discard_receipt":
+                activity.intent("receive")
+                response = dict(kind="answer", cancelled=True, title="Delivery cancelled",
+                                lines=["Stock and payments haven’t changed."])
+                return issue_plan(user, b, day, None, translate_plan(response, b.lang, user, b.replyLang))
 
             def credit_for(lang):
                 return balances.follow_up(b.text, b.context, s, lang)
 
-            if not b.reconsider:
+            if not b.reconsider and not command:
                 credit = credit_for(b.lang)
                 if credit is not None:
                     activity.intent("credit")
@@ -348,22 +403,31 @@ def plan(b: Plan, user: Merchant):
             def guide_for(lang):
                 return product_guide.turn(b.text, b.guide, public["products"], lang)
 
-            order = None if b.reconsider else language.order_query(
+            order = None if b.reconsider or command else language.order_query(
                 normalized, public["products"], public["accounts"], b.context
             )
-            guided = None if order else guide_for(b.lang)
+            guided = None if order or command else guide_for(b.lang)
             if guided and "kind" in guided:
                 activity.intent("product")
                 activity.route("local")
                 return translate_plan(guided, b.lang, user, b.replyLang, guide_for)
-            if order or guided:
-                action, route = order or guided, "local"
+            if command or order or guided:
+                action, route = command or order or guided, "local"
             else:
                 action, route = routing.select(
                     b, normalized, public, app.state.db, user.shop_id, key, charging(user)
                 )
             if changed and action.get("type") != "query":
                 stale()
+            if action.get("type") == "receive":
+                activity.intent("receive")
+                full = action.get("full", False)
+                if prompt := receiving.prepare(action, public["products"]):
+                    def delivery_in(lang):
+                        return receipt_text.guide(prompt, action, s["products"][action["item"]], lang)
+
+                    guide = translate_plan(delivery_in(b.lang), b.lang, user, b.replyLang, delivery_in)
+                    return issue_plan(user, b, day, action, guide, full=full)
             adding = bool(re.match(r"^(?:(?:please|pls|kindly) )?add[ :]", b.text.strip(), re.I))
             if question := bill_question(s, action, b.draft, explicit_add=adding):
                 return translate_plan(question, b.lang, user, b.replyLang)
@@ -412,24 +476,28 @@ def plan(b: Plan, user: Merchant):
     elif a["type"] == "payment":
         activity.result("review")
         review = balances.payment_review(review, s, sarvam.language_code(b.lang).split("-")[0])
+    elif a["type"] == "receive":
+        def receipt_in(lang):
+            return receipt_text.review(review, lang)
+
+        review = translate_plan(receipt_in(b.lang), b.lang, user, b.replyLang, receipt_in)
     else:
         review = translate_plan(review, b.lang, user, b.replyLang)
 
-    def stage(state):
-        if state is None or state["revision"] != b.revision:
-            stale()
-        state["pending"] = {
-            user.uid: dict(
-                token=token,
-                action=a,
-                day=day,
-                revision=b.revision,
-                expires=int(time.time()) + 600,
-            )
-        }
-        return state, review
+    return issue_plan(user, b, day, a, review, full=full)
 
-    return app.state.db.transact(user.shop_id, stage)
+
+@app.post("/api/discard")
+def discard(b: Confirm, user: Merchant):
+    def remove(s):
+        if s is None:
+            stale()
+        row = s["pending"].get(user.uid)
+        if row and b.token in (row.get("receipt"), row.get("token")):
+            s["pending"].pop(user.uid)
+        return s, {"discarded": True}
+
+    return app.state.db.transact(user.shop_id, remove)
 
 
 @app.post("/api/confirm")
