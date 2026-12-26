@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { localeOptions } from '../src/languages.ts'
-import { groceries } from '../src/groceries.ts'
-import { shopText } from '../src/shopText.ts'
-import { isStores, listRequest, matches, sameName } from '../src/discovery.ts'
+import { localeOptions } from '../src/shared/languages.ts'
+import { groceries } from '../src/shared/groceries.ts'
+import { shopText } from '../src/shared/shopText.ts'
+import { isStores, listRequest, matches, sameName } from '../src/customer/discovery.ts'
 
 const inventory = groceries.map(([id, name]) => ({ id, name }))
 test('the names shown in each language search the same groceries', () => {
