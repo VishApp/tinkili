@@ -7,7 +7,9 @@ assert(
   ['localhost', '127.0.0.1', '[::1]'].includes(new URL(base).hostname),
   'Run against a local test shop',
 )
-const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' })
+const browser = await chromium.launch(
+  existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' },
+)
 try {
   const page = await browser.newPage({ viewport: { width: 360, height: 740 } })
   page.setDefaultTimeout(4000)
@@ -19,7 +21,11 @@ try {
   const main = page.locator('main')
   const wait = async (text) => main.getByText(text, { exact: true }).first().waitFor()
   const input = page.locator('input[name=message]')
+  const showKeyboard = async () => {
+    if (!(await input.isVisible())) await page.locator('.type-toggle').click()
+  }
   const send = async (value) => {
+    await showKeyboard()
     await input.fill(value)
     await input.press('Enter')
   }
@@ -30,10 +36,11 @@ try {
         () =>
           document.documentElement.scrollWidth <= innerWidth &&
           document.documentElement.scrollHeight <= innerHeight &&
-          document.querySelector('.work').scrollWidth <= document.querySelector('.work').clientWidth + 1,
+          document.querySelector('.work').scrollWidth <=
+            document.querySelector('.work').clientWidth + 1,
       ),
     )
-    assert(await input.isVisible())
+    assert((await input.isVisible()) || (await page.locator('.type-toggle').isVisible()))
     assert(await page.locator('.speak').isVisible())
   }
   const confirm = async () => {
@@ -41,9 +48,66 @@ try {
     await wait('Saved')
   }
   await page.goto(base)
+  await page.getByRole('button', { name: 'Open counter', exact: true }).click()
   await wait('Stock check')
+  assert(!(await input.isVisible()))
   assert((await data()).demo)
-  assert.equal(await page.locator('select[name=language] option').count(), 23)
+  await tab('Today')
+  await send('Today what are the sales?')
+  await wait('Today · 0 bills')
+  await send('Today how many milk packet got sold')
+  await wait('Milk · 0 packets sold')
+  await send('Today how many meat packet got sold')
+  await wait('Which product? Give one exact pack name.')
+  assert.doesNotMatch(await main.innerText(), /0 bills|Milk · 0 packets sold/)
+  assert.equal(await input.inputValue(), 'Today how many meat packet got sold')
+  await click('Back')
+  await click('Tinkili home')
+  await click('Open counter')
+  await wait('Stock check')
+  await send('Today how many packets of milk we have sold?')
+  await wait('Milk · 0 packets sold')
+  await page.locator('.report-actions button').filter({ hasText: '7 days' }).click()
+  await wait('Milk · 72 packets sold')
+  await send('What should I restock for the next 30 days?')
+  await main.getByText(/Milk needs about/).first().waitFor()
+  await send('ഇന്ന് എന്തൊക്കെയുണ്ട് സ്റ്റോക്കിൽ? നമ്മൾ എന്താണ് റീഫിൽ ചെയ്യേണ്ടത്?')
+  await wait('Stock & restock')
+  const inventory = main.locator('.inventory-report tbody tr')
+  assert.equal(await inventory.count(), 7)
+  assert.match(await inventory.first().innerText(), /Milk.*9.*\+15/s)
+  await send('What about milk?')
+  await wait('Milk · 9 available.')
+  assert.equal(await inventory.count(), 1)
+  await click('Buy · 7 days')
+  await wait('For the next 7 days, buy Milk × 75.')
+  await send('ഇന്ന് എന്തൊക്കെ വിറ്റു?')
+  await wait('Today · items sold')
+  await send('ഇന്നത്തെ പാലിന്റെ വിൽപ്പന എത്ര?')
+  await wait('Milk · 0 packets sold')
+  await send('ഇനി എത്ര ബാക്കിയുണ്ട്?')
+  await wait('Available stock')
+  await send('How much should I restock?')
+  await wait('Buy for the next two days')
+  assert.doesNotMatch(await main.innerText(), /Bread ×/)
+  assert.equal((await data()).revision, 0)
+  await click('Back')
+  const chooseLanguage = async (name) => {
+    await click('Language settings')
+    await click('Display language: ' + name)
+    await page.getByRole('dialog').getByRole('button', { name: 'Done', exact: true }).click()
+  }
+  await click('Language settings')
+  const languages = await page
+    .locator('.tk-language-choice')
+    .evaluateAll((options) =>
+      options.map((o) => [
+        o.querySelector('bdi').lang,
+        o.getAttribute('aria-label').split(': ')[1],
+      ]),
+    )
+  assert.equal(languages.length, 23)
+  await click('Close language settings')
   await checkFrame()
   await click('Keep list updated')
   await confirm()
@@ -51,6 +115,35 @@ try {
   await click('Done')
   await send('Asha took 2 milk and 1 bread, ₹60 by UPI rest on credit.')
   await wait('Sale · ₹96')
+  const order =
+    'Asha ne 2 milk packets aur ek bread liya, 60 rupaye UPI se diye, baaki udhaar likh do.'
+  await send(order)
+  await wait('Same items again?')
+  assert.equal(await button('Confirm').count(), 0)
+  await checkFrame()
+  await click(/Keep this bill.*₹96/)
+  await wait('Sale · ₹96')
+  await send(order.replace('ek bread', '2 bread'))
+  await wait('Which bill is right?')
+  await click(/Use revised bill.*₹136/)
+  await wait('Sale · ₹136')
+  await send('make that 1 bread')
+  await wait('Sale · ₹96')
+  await send('Asha ne 80 UPI se diye')
+  await wait('Where does ₹80 go?')
+  assert.equal(await button('Confirm').count(), 0)
+  await page.setViewportSize({ width: 360, height: 480 })
+  await checkFrame()
+  await click(/Collect against old credit/)
+  await wait('Collect from Asha · ₹80')
+  await click('Cancel')
+  await send('Asha ne 80 UPI se diye')
+  await click(/Set the amount paid on this bill/)
+  await wait('Credit · ₹16')
+  await send('Asha ne 60 UPI se diye')
+  await click(/Set the amount paid on this bill/)
+  await wait('Credit · ₹36')
+  assert.equal((await data()).revision, 1)
   for (const height of [740, 480, 740]) {
     await page.setViewportSize({ width: 360, height })
     const buttons = await page.locator('.decision button').all()
@@ -61,7 +154,7 @@ try {
       assert(box.y + box.height <= nav.y && box.y > 0)
     }
   }
-  assert(await page.locator('.sample').isVisible())
+  assert.equal(await page.locator('.sample,.role-rail').count(), 0)
   assert.equal((await data()).products.find((x) => x.id === 'milk').qty, 9)
   await click('Edit')
   await checkFrame()
@@ -74,11 +167,11 @@ try {
   await click(/Bill 1.*Asha/)
   await page.getByLabel('Milk quantity').fill('3')
   await wait('₹124')
-  await page.locator('select[name=language]').selectOption('ml')
+  await chooseLanguage('Malayalam')
   await checkFrame()
   await page.reload()
   await page.locator('.counter[lang=ml]').waitFor()
-  await page.locator('select[name=language]').selectOption('en')
+  await chooseLanguage('English')
   await tab('Bill')
   await wait('₹124')
   await send('make that 2 milk')
@@ -153,24 +246,71 @@ try {
   await click('Review changes')
   await confirm()
   assert((await data()).requests.find((r) => r.name === 'Blueberry jam'))
-  await click('Tinkili home')
+  await tab('Today')
+  await click(/Missing items/)
+  await main
+    .locator('.request-pack')
+    .filter({ hasText: 'Coconut oil 1L' })
+    .getByRole('button', { name: 'Add this pack' })
+    .click()
+  assert.equal(await main.locator('[name=name]').inputValue(), 'Coconut oil 1L')
+  await fill('price', '210')
+  await fill('cost', '180')
+  await fill('qty', '4')
+  await click('Review changes')
+  await confirm()
+  await click('Done')
+  await send('What can I share?')
+  await wait('Ready to share · Coconut oil 1L · ₹210 each')
+  await click('Missing items')
+  await click('Share stock update')
+  await page.getByLabel('Message language').selectOption('hinglish')
+  await main.getByText(/Ab available hai/).waitFor()
+  await page
+    .context()
+    .grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(base).origin })
+  await click('Copy message')
+  await main.getByText(/Copied\. Paste it/).waitFor()
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    await main.locator('.customer-copy').textContent(),
+  )
+  await checkFrame()
+  const prior = await data()
+  assert.equal(prior.reports.day.pickups, 0)
+  await click('I shared this')
+  await confirm()
+  assert.equal((await data()).reports.day.revenue, prior.reports.day.revenue)
+  await click('Missing items')
+  await click('Record pickup')
+  await checkFrame()
+  await click('Review pickup sale')
+  await wait('Pickup sale · ₹210')
+  await confirm()
+  const pickup = await data()
+  assert.equal(pickup.reports.day.revenue, prior.reports.day.revenue + 210)
+  assert.equal(pickup.reports.day.pickupRevenue, 210)
+  await tab('Today')
+  await main.getByText(/1 pickup from updates/).waitFor()
+  await checkFrame()
+  await tab('Bill')
+  await wait('₹40')
+  await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 1280, height: 800 })
   await checkFrame()
   await page.setViewportSize({ width: 360, height: 650 })
   await page.emulateMedia({ colorScheme: 'dark' })
-  for (const lang of await page
-    .locator('[name=language] option')
-    .evaluateAll((options) => options.map((o) => o.value))) {
-    await page.locator('select[name=language]').selectOption(lang)
+  for (const [lang, name] of languages) {
+    await chooseLanguage(name)
     await page.locator('.counter[lang=' + lang + ']').waitFor()
     await checkFrame()
     for (const btn of await page.locator('.nav button').all()) {
       await btn.click()
       await checkFrame()
     }
-    await click('Tinkili home')
+    await page.keyboard.press('Escape')
   }
-  await page.locator('select[name=language]').selectOption('en')
+  await chooseLanguage('English')
   await page.evaluate(() => navigator.serviceWorker.ready)
   const keys = await page.evaluate(
     async () =>
@@ -214,7 +354,7 @@ try {
   assert.equal((await data()).revision, initial.revision + 1)
   assert.deepEqual(errors, [])
   console.log(
-    'PASS · Live shop, confirmations, drafts, stock, credit, suppliers, requests, 23 languages, app shell, offline retry',
+    'PASS · Live shop, confirmations, drafts, stock, credit, suppliers, requests, sharing, pickups, 23 languages, app shell, offline retry',
   )
 } finally {
   await browser.close()
