@@ -111,7 +111,8 @@ def account(s, kind, ref, create=False):
     match = [
         a
         for a in s["accounts"].values()
-        if a["kind"] == kind and norm(name) in {norm(a["name"]), norm(a["id"])}
+        if a["kind"] == kind
+        and norm(name) in {norm(a["name"]), norm(a["id"]), *map(norm, a.get("aliases", []))}
     ]
     if len(match) == 1:
         return match[0]
@@ -198,14 +199,15 @@ def start(demo, day, store_key="lakshmi"):
         )
     if store_key != "lakshmi":
         return s
-    for who, kind, balance in [
-        ("Asha", "customer", 14000),
-        ("Ravi", "supplier", 45000),
+    for who, kind, balance, aliases in [
+        ("Asha", "customer", 14000, ["आशा", "ആശ"]),
+        ("Ravi", "supplier", 45000, ["रवि", "രവി"]),
     ]:
         s["accounts"][who.lower()] = dict(
             id=who.lower(),
             kind=kind,
             name=who,
+            aliases=aliases,
             balance=balance,
             due=day_after(day, 2),
             promise=None,
@@ -326,8 +328,9 @@ def report(s, day, period):
     return result
 
 
-def recent_requests(r, day):
-    return sum(n for dt, n in r["dates"].items() if day_after(day, -6) <= dt <= day)
+def recent_requests(r, day, span=7):
+    start = day_after(day, 1 - span)
+    return sum(n for dt, n in r["dates"].items() if start <= dt <= day)
 
 
 def shared_on(p, day):
@@ -347,13 +350,13 @@ def requested_item(s, ref, day):
     return p
 
 
-def demand_by_pack(s, day):
+def demand_by_pack(s, day, span=7):
     packs = {key: p for p in s["products"].values() for key in keys_for(p)}
     grouped = {}
     for key, r in s["demand"].items():
         p = packs.get(key)
         shared = shared_on(p, day) if p else None
-        n = recent_requests(r, day)
+        n = recent_requests(r, day, span)
         if not (n or shared):
             continue
         label = p["name"] if p else r["name"]
