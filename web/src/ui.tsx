@@ -1,10 +1,12 @@
 import { createContext, useContext, type ReactNode, type InputHTMLAttributes } from 'react'
 import { Icon, type SymbolName } from './Art'
-import type { Shop, Action, Draft, Sale, Tab, Period } from './model'
-import { locales, words } from './languages'
+import type { Shop, Action, Draft, Sale, Tab, Period, Plan } from './model'
+import { locales } from './languages'
+import { shopText } from './shopText'
 
 export type Screen =
   | 'home'
+  | 'orders'
   | Tab
   | 'waiting'
   | 'item'
@@ -16,6 +18,7 @@ export type Screen =
   | 'creditRequest'
   | 'expiry'
   | 'requests'
+  | 'outreach'
   | 'insights'
   | 'suppliers'
   | 'pay'
@@ -24,7 +27,7 @@ export type Screen =
   | 'why'
   | 'new'
   | 'discard'
-export type Route = { page: Screen; id?: string; period?: Period }
+export type Route = { page: Screen; id?: string; period?: Period; product?: Plan['guide'] }
 type Context = {
   shop: Shop
   draft: Draft
@@ -44,7 +47,7 @@ export const useCounter = () => useContext(CounterContext)
 export const Language = createContext(locales.en)
 export function useWords() {
   const language = useContext(Language)
-  const t = words(language)
+  const t = shopText(language.id)
   return { t, english: language.id === 'en', locale: language }
 }
 export function Title({
