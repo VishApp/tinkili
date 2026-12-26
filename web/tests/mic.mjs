@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { wav } from '../src/speech.ts'
+import { wav } from '../src/shared/speech.ts'
 
 const origin = process.argv[2] || 'http://127.0.0.1:8000'
 assert(['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname))
