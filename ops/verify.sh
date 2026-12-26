@@ -9,6 +9,7 @@ uv pip install --python "$envdir/bin/python" -r requirements-dev.txt
 export TINKILI_MODE=local
 unset K_SERVICE SARVAM_API_KEY RAZORPAY_TEST_KEY_ID RAZORPAY_TEST_KEY_SECRET
 "$envdir/bin/ruff" check app tests ops
+"$envdir/bin/python" app/assistant/encoder.py
 "$envdir/bin/python" -m pytest -q --cov=app --cov-report=term
 (cd web && npm ci --no-fund --no-audit && npm run build && npm test)
 tmp="$(mktemp -d)"
@@ -37,7 +38,7 @@ kill "$server"
 wait "$server" || true
 server=""
 # A non-secret sentinel enables the microphone control. These checks must send zero clips.
-SARVAM_API_KEY=disabled-for-mic-tests "$envdir/bin/python" -m uvicorn app.main:app --host 127.0.0.1 --port "$port" --no-proxy-headers --no-access-log &
+TINKILI_INTERPRETER=offline SARVAM_API_KEY=disabled-for-mic-tests "$envdir/bin/python" -m uvicorn app.main:app --host 127.0.0.1 --port "$port" --no-proxy-headers --no-access-log &
 server=$!
 for _ in {1..50}; do
   if curl -fsS "$base/healthz" >/dev/null 2>&1; then break; fi
