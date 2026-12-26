@@ -2,7 +2,7 @@
 !Dockerfile
 !requirements.txt
 !app/
-!app/*.py
+!app/**/*.py
 !web/
 !web/package*.json
 !web/index.html
@@ -12,9 +12,9 @@
 !web/shell.mjs
 !web/worker.js
 !web/src/
-!web/src/*.tsx
-!web/src/*.ts
-!web/src/*.css
+!web/src/**/*.tsx
+!web/src/**/*.ts
+!web/src/**/*.css
 !web/public/
 !web/public/*.svg
 !web/public/*.png
