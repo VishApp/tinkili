@@ -16,6 +16,7 @@ from app.platform import auth
 from app.shop.domain import IST
 
 Q = "Can you add 2 extra bread B1 to the stock?"
+DELIVERY = "New stock has came for the milk. Can we add it like 5 extra milk packets?"
 BASKET = "Please pop 2 bread into my basket"
 KEY = "isolated-language-test"
 DAY = datetime(2026, 12, 27, 11, 0, tzinfo=IST)
@@ -72,6 +73,116 @@ def snapshot(c):
     shop = c.get("/api/shop").json()
     assert "phrases" not in shop and "pending" not in shop
     return main.app.state.db.transact(shop["shopId"], lambda s: (s, s))
+
+
+def test_simple_arrival_and_polite_stock_request_stay_local(client):
+    plan = ask(client, "5 milk packets arrived. Can we add them to stock?")
+    assert plan["action"] == dict(type="receive", item="milk", qty=5)
+    assert "route" not in plan
+
+
+def test_delivery_context_with_repeated_product_and_changed_quantity(client, model):
+    calls, answers = model
+    answers.append(choice(qty=5, item="Milk"))
+    draft = {"type": "sale", "items": [dict(item="bread", qty=2)], "method": "cash"}
+    plan = ask(client, DELIVERY, draft=draft, context=dict(kind="sales", period="day"))
+    assert plan["action"] == dict(type="receive", item="milk", qty=5)
+    assert plan["lines"][0] == "9 → 14 available" and plan["route"] == "model"
+    assert calls == [dict(utterance=DELIVERY, product="Milk", unit="pack")]
+    assert not snapshot(client).get("phrases") and snapshot(client)["revision"] == 0
+    assert confirm(client, plan)["revision"] == confirm(client, plan)["revision"] == 1
+    again = ask(client, DELIVERY.replace("5", "three").replace(". Can", ", can"))
+    assert again["action"] == dict(type="receive", item="milk", qty=3)
+    assert again["route"] == "remembered" and again["lines"][0] == "14 → 17 available"
+    assert len(calls) == 1
+    client.post("/api/discard", json={"token": again["receipt"]}).raise_for_status()
+    assert snapshot(client)["revision"] == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "item"),
+    [
+        ("Some bread came in. Please add three more loaves of bread.", "Bread"),
+        ("The milk delivery is here, could you put 3 packets of milk in inventory?", "Milk"),
+        ("I received 3 packets of milk. Can you add them to stock?", "Milk"),
+        ("New stock came for blue milk and can we add 3 milk packets?", "Milk"),
+        ("Milk came in can we add three extra packets", "Milk"),
+        ("Can we add 3 extra milk packets to stock?", "Milk"),
+    ],
+)
+def test_positive_stock_requests_allow_only_a_verified_delivery(client, model, text, item):
+    calls, answers = model
+    answers.append(choice(qty=3, item=item))
+    plan = ask(client, text)
+    assert plan["action"] == dict(type="receive", item=item.lower(), qty=3)
+    assert len(calls) == 1 and calls[0]["utterance"] == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "New stock came for milk. Can we add 5 extra bread?",
+        "We received 3 milk. Can we add 5 extra milk packets?",
+        "Milk arrived. Can we add 5 milk milk packets?",
+        "Milk arrived. Can we add 5 milk to the bill?",
+        "Milk arrived. Can we add 5 milk to the buy list?",
+        "Milk arrived. Can we add 5 milk to the customer's order?",
+        "Milk arrived. Can we add 5 bottles of milk?",
+        "Milk arrived. Can we add 5 milk 1L?",
+        "Milk arrived. Can we add 5 milk at B1?",
+        "Milk arrived. Can we add 5 packets of milk from Ravi?",
+        "Milk arrived. Can we add 5 packets for ₹100?",
+        "Milk arrived. Can we add 5 packets on credit?",
+        "Milk arrived. Can we add 2.5 packets?",
+        "Milk arrived. Can we add -5 packets?",
+        "Milk arrived. Can we add 0 packets?",
+        "Milk arrived. Can we add it?",
+        "Milk has not arrived. Can we add 5 packets?",
+        "If milk came, can we add 5 milk packets?",
+        "Milk arrived last week. Can we add 5 milk packets?",
+        "Milk arrived. Can we add 5 packets tomorrow?",
+        "I delivered 5 milk packets. Can we add it to stock?",
+        "Milk hasn't arrived. Can we add 5 more milk packets?",
+        "Milk won't come. Can we add 5 milk packets?",
+        "Milk delivery got cancelled. Can we add 5 extra milk packets?",
+        "Milk may come. Can we add 5 more milk packets?",
+        "Milk will come later. Can we add 5 milk packets?",
+        "Milk arrived. Can we add 5 chocolate packets?",
+        "Milk arrived. Can we add 5 extra milk packets to this month's sales?",
+    ],
+)
+def test_conflicting_delivery_details_never_fall_through_to_a_model(client, text):
+    plan = ask(client, text)
+    assert plan["kind"] == "clarify" and "token" not in plan
+    assert not snapshot(client)["pending"] and not snapshot(client).get("phrases")
+
+
+def test_delivery_clauses_require_one_unambiguous_product_and_do_not_apply_to_baskets():
+    user = auth.Principal("one", "shop", True, "judge", "local")
+    milk = dict(id="milk", name="Milk", unit="pack")
+    other = dict(id="other", name="Milk 1L", unit="pack")
+    clauses = DELIVERY.split(". ")
+    for scope in ("counter", "basket", "market"):
+        assert patterns.bind(DELIVERY, [milk], user, KEY, "en", scope) is None
+    assert (
+        patterns.bind(DELIVERY, [milk, other], user, KEY, "en", "counter", clauses=clauses) is None
+    )
+
+
+def test_stock_question_stays_read_only_after_similar_delivery(client, model, monkeypatch):
+    model[1].append(choice(qty=5, item="Milk"))
+    confirm(client, ask(client, DELIVERY))
+    reports = []
+
+    def report(text, cat, key, charge, read_only):
+        assert read_only
+        reports.append(text)
+        return {"type": "query", "topic": "stock"}
+
+    monkeypatch.setattr(language, "_model", report)
+    question = "Milk arrived. Did we add 5 milk packets?"
+    result = ask(client, question)
+    assert reports == [question] and len(model[0]) == 1 and "token" not in result
 
 
 def test_reuse_after_confirm_and_revoke_on_undo(client, model, monkeypatch):
