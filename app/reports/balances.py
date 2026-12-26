@@ -362,7 +362,8 @@ def follow_up(text, context, shop, lang):
         matched = [
             e
             for e in shop["accounts"].values()
-            if (not role or e["kind"] == role) and norm(e["name"]) == norm(person)
+            if (not role or e["kind"] == role)
+            and any(norm(label) == norm(person) for label in [e["name"], *e.get("aliases", [])])
         ]
         if len(matched) != 1:
             return _answer(shop, lang, role, None, [], prompt="unknown", speak=active)
