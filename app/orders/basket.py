@@ -1,7 +1,6 @@
 """A shopper may propose basket lines but cannot issue counter commands."""
 
 import os
-import re
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
@@ -11,6 +10,7 @@ from app.platform import activity, auth, store
 from app.shop.locations import STORES
 
 from . import access, lifecycle, views
+from .customer_intent import shopping_text
 from .schemas import Basket, Strict
 
 router = APIRouter()
@@ -25,44 +25,20 @@ class Entry(ShoppingList):
     revision: int = Field(ge=0)
 
 
-def _shopping_text(raw):
-    text = " ".join(raw.strip(" .!।").split())
-    if re.match(r"^(?:can i get|can you add|could you add) ", text, re.I) or text.endswith("തരാമോ?"):
-        text = text.removesuffix("?")
-    text = re.sub(
-        r"^(?:please |pls )?(?:i need|i want|i would like|i['’]d like|give me|can i get|"
-        r"can you add|could you add|add to my basket|mujhe|mujhko|मुझे|मुझको|എനിക്ക്) ",
-        "",
-        text,
-        flags=re.I,
-    )
-    text = re.sub(
-        r" (?:to (?:my|the) (?:cart|basket)|please|de do|dijiye|chahiye|चाहिए|दीजिए|दे दो|വേണം|തരൂ|തരാമോ)$",
-        "",
-        text,
-        flags=re.I,
-    )
-    text = re.sub(r"(?<!\S)(?:पैकेट|പാക്കറ്റ്|പാക്കറ്റുകൾ)(?!\S)", "packet", text)
-    labels = {
-        "പാലും": "പാൽ",
-        "ബ്രെഡും": "ബ്രെഡ്",
-        "ബ്രഡും": "ബ്രെഡ്",
-        "മുട്ടയും": "മുട്ട",
-        "അരിയും": "അരി",
-        "ചായയും": "ചായ",
-        "ബ്രഡ്": "ബ്രെഡ്",
-    }
-    return re.sub(r"(?<!\S)(" + "|".join(labels) + r")(?=[ ,]|$)", lambda m: labels[m[0]], text)
-
-
 def _interpret(body, request, user, products):
     activity.language(body.lang)
+    activity.route("local")
     hint = "Check each item and quantity."
     if products:
         hint += " Try “1 " + products[0]["name"] + "”."
-    text = _shopping_text(body.text)
-    if not text or "?" in text:
+    text = shopping_text(body.text, products)
+    if not text:
         raise HTTPException(422, hint)
+
+    def charge(amount):
+        activity.route("model")
+        request.app.state.db.charge(user.uid, user.ip, amount)
+
     try:
         action = language.interpret(
             text,
@@ -70,7 +46,7 @@ def _interpret(body, request, user, products):
             products,
             [],
             os.environ.get("SARVAM_API_KEY", "").strip(),
-            lambda amount: request.app.state.db.charge(user.uid, user.ip, amount),
+            charge,
         )
         if action.get("type") != "sale" or set(action) != {"type", "items"}:
             raise HTTPException(422, hint)
