@@ -5,7 +5,8 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from . import domain, language, transactions
+from app.assistant import language, sarvam
+from app.shop import domain, transactions
 
 
 class Guide(BaseModel):
@@ -93,7 +94,7 @@ def _reply(state, lang, issue=None):
             prompt = copy["retry"] + " " + prompt
         return copy["title"], prompt
 
-    code = language._code(lang).split("-")[0]
+    code = sarvam.language_code(lang).split("-")[0]
     title, prompt = words(code if code in _PROMPTS else "en")
     reply = dict(kind="answer" if cancelled else "guide", title=title, lines=[prompt], tab="stock")
     if cancelled:
@@ -242,7 +243,7 @@ def _numeric(raw):
     text = raw.casefold()
     for word, number in _NUMBERS.items():
         text = re.sub(rf"(?<!\S){word}(?!\S)", number, text)
-    return language._normalize(text)
+    return language.normalize(text)
 
 
 def _parse(raw, field):
@@ -276,7 +277,7 @@ def _parse(raw, field):
     ):
         if key == "qty":
             raise ValueError
-        fields = {key or "price": language._amount(amount[2])}
+        fields = {key or "price": language.parse_amount(amount[2])}
         if amount[4]:
             fields["unit"] = _unit(amount[4])
         return fields
@@ -308,9 +309,9 @@ def _name(text, products):
     ):
         raise ValueError
     label = domain.clean(label)
-    catalog = language._Catalog(products, [])
+    catalog = language.Catalog(products, [])
     if domain.norm(label) in {domain.norm(p["id"]) for p in products} or catalog.names.get(
-        language._normalize(label)
+        language.normalize(label)
     ):
         raise LookupError
     return label
@@ -329,7 +330,7 @@ def turn(text, previous, products, lang):
     if start is None and _CANCEL.fullmatch(raw):
         return _reply({}, lang, "cancel")
     if start is None and (
-        language._question(text)
+        language.is_question(text)
         or raw.casefold() in {"stock", "inventory", "expiry", "today", "ഇന്നത്തെ സ്റ്റോക്ക്", "स्टॉक"}
         or re.search(
             r"\b(?:sales|profit|revenue|restock|undo|report|bills|credit|sold)\b|വിൽപ്പന(?! വില)|കച്ചവടം|ലാഭം|बिक्री|मुनाफा",
@@ -380,9 +381,9 @@ def turn(text, previous, products, lang):
 
 
 def review(plan, lang):
-    from .stock_language import _amount
+    from app.reports.stock_language import format_amount
 
-    code = language._code(lang).split("-")[0]
+    code = sarvam.language_code(lang).split("-")[0]
     a = plan["action"]
     value = domain.rs(domain.money(a["price"]))
     qty = a["qty"]
@@ -395,7 +396,7 @@ def review(plan, lang):
         return plan
     ml = code == "ml"
     title = f"{a['name']} ചേർക്കാം" if ml else f"{a['name']} जोड़ें"
-    count = _amount(qty, a["unit"], ml)
+    count = format_amount(qty, a["unit"], ml)
     cost = (
         domain.rs(domain.money(a["cost"], True))
         if a.get("cost") is not None
