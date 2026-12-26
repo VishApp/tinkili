@@ -12,8 +12,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import activity, auth, language
-from .item_sales import spoken_units
+from app.assistant import sarvam
+from app.platform import activity, auth
+from app.reports.item_sales import spoken_units
 
 router = APIRouter()
 _LIMIT = 320
@@ -86,8 +87,8 @@ def offer(plan, lang, user, key):
         plan["kind"] not in {"answer", "review", "guide"} and not private_prompt
     ):
         return plan
-    code = language._code(lang)
-    if code.split("-")[0] not in language.DIRECT:
+    code = sarvam.language_code(lang)
+    if code.split("-")[0] not in sarvam.DIRECT:
         return plan
     if code != "en-IN" and "original" not in plan:
         return plan
@@ -105,7 +106,7 @@ def offer(plan, lang, user, key):
         .replace(" × ", " ")
         .replace(" → ", " to " if code == "en-IN" else ", ")
     )
-    if not language.matches_script(text, code):
+    if not sarvam.matches_script(text, code):
         return plan
     if len(text) > _LIMIT:
         return plan
@@ -122,7 +123,7 @@ def offer(plan, lang, user, key):
 
 
 def _render(text, lang, key, charge):
-    data = language._post(
+    data = sarvam.post(
         "text-to-speech",
         key,
         charge,
@@ -142,7 +143,7 @@ def _render(text, lang, key, charge):
         raise ValueError(_UNAVAILABLE)
     if len(clips[0]) > 1_340_000:
         raise ValueError(_UNAVAILABLE)
-    wav, _ = language._wav(base64.b64decode(clips[0], validate=True))
+    wav, _ = sarvam.validate_wav(base64.b64decode(clips[0], validate=True))
     return base64.b64encode(wav).decode()
 
 
