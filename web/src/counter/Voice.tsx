@@ -19,6 +19,9 @@ type Props = {
   go: SwitchView
   blocked: boolean
   page: Screen
+  turn: number
+  value: string
+  recording: (active: boolean) => void
   language: (id: string) => void
   input: (value: string) => void
   submit: () => void
@@ -32,6 +35,9 @@ export function Voice({
   go,
   blocked,
   page,
+  turn,
+  value,
+  recording,
   language,
   input,
   submit,
@@ -60,9 +66,10 @@ export function Voice({
     stop.current?.()
     stop.current = undefined
     setMicActive(false)
+    recording(false)
     setPhase('ready')
   }
-  useLayoutEffect(cancel, [draft.id, shop.shopId, locale.id, speech, blocked, page])
+  useLayoutEffect(cancel, [draft.id, shop.shopId, locale.id, speech, blocked, page, turn])
   useEffect(() => {
     if (phase !== 'on') return
     const start = Date.now()
@@ -103,6 +110,7 @@ export function Voice({
     }
     type(false)
     setMicActive(true)
+    recording(true)
     setPhase('opening')
     count(0)
     stop.current = capture(
@@ -124,7 +132,7 @@ export function Voice({
     else begin()
   }
   const active = phase !== 'ready'
-  const showType = !active && (typing || Boolean(draft.text))
+  const showType = !active && (typing || Boolean(value))
   const label =
     phase === 'on'
       ? t('Listening…')
@@ -234,7 +242,7 @@ export function Voice({
             name="message"
             placeholder={t('Or type here…')}
             aria-label={t('Or type here…')}
-            value={draft.text}
+            value={value}
             onChange={(e) => {
               cancel()
               input(e.target.value)
@@ -243,7 +251,7 @@ export function Voice({
             maxLength={2000}
             enterKeyHint="send"
           />
-          <button type="submit" aria-label="Send" disabled={!draft.text.trim() || busy}>
+          <button type="submit" aria-label="Send" disabled={!value.trim() || busy}>
             <Icon name="send" weight={2.3} />
           </button>
         </form>
