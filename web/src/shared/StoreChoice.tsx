@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Icon } from './Art'
 import { useWords } from './ui'
 import { message, request, setStore } from './api'
-import type { Listing } from './market'
+import type { Listing } from './model'
 export const findStores = () => request<Listing[]>('stores')
 
 export function StoreChoice({ name, disabled }: { name: string; disabled: boolean }) {
