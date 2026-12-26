@@ -4,7 +4,7 @@ import re
 from copy import deepcopy
 from uuid import uuid4
 
-from .domain import (
+from app.shop.domain import (
     RuleError,
     account,
     available,
