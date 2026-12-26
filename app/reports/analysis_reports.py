@@ -3,7 +3,7 @@
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.shop.domain import check, day_after, money, product, rs, view
+from app.shop.domain import available, check, day_after, product, rs
 
 from .periods import SPANS
 
@@ -76,30 +76,75 @@ def _card(title, lines, pairs, unit, tab="today"):
     }
 
 
-def _stock_value(shop, day):
+def _localized(card, title, lines):
+    original = "\n".join([card["title"], *card["lines"]])
+    return {**card, "title": title, "lines": lines, "original": original}
+
+
+def _stock_value(shop, day, lang):
     rows = sorted(
-        ((x["name"], money(x["price"]) * x["qty"]) for x in view(shop, day)["products"]),
+        ((x["name"], x["price"] * available(x, day)) for x in shop["products"].values()),
         key=lambda row: -row[1],
     )
-    return _card(
+    amount = rs(sum(n for _, n in rows))
+    card = _card(
         "Stock at selling prices",
         [
-            f"Available stock · {rs(sum(n for _, n in rows))}",
+            f"Available stock · {amount}",
             "Excludes expired and reserved units.",
         ],
         rows,
         "₹",
         "stock",
     )
+    if lang == "ml":
+        return _localized(
+            card,
+            "വിൽപ്പന വിലയിലെ സ്റ്റോക്ക് മൂല്യം",
+            [f"ലഭ്യമായ സ്റ്റോക്ക് · {amount}", "കാലാവധി കഴിഞ്ഞതും മാറ്റിവച്ചതും ഉൾപ്പെടുത്തിയിട്ടില്ല."],
+        )
+    if lang in {"hi", "hinglish"}:
+        return _localized(
+            card,
+            "बिक्री मूल्य पर स्टॉक",
+            [f"उपलब्ध स्टॉक · {amount}", "एक्सपायर और आरक्षित सामान शामिल नहीं है।"],
+        )
+    return card
 
 
-def render(shop, spec, day):
+def _average_bill(card, lang, period, rows, span, current):
+    ml = lang == "ml"
+    when = {
+        "day": ("ഇന്ന്", "आज"),
+        "yesterday": ("ഇന്നലെ", "कल"),
+        "week": ("കഴിഞ്ഞ 7 ദിവസം", "पिछले 7 दिन"),
+        "month": ("കഴിഞ്ഞ 30 ദിവസം", "पिछले 30 दिन"),
+    }[period][0 if ml else 1]
+    amount = rs(current) if current is not None else ("കണക്കില്ല" if ml else "डेटा नहीं है")
+    lines = [f"{when} · {amount}"]
+    if len(rows) < span:
+        lines.append(
+            f"{span} ദിവസങ്ങളിൽ {len(rows)} ദിവസത്തെ കണക്കുണ്ട്."
+            if ml
+            else f"{span} में से {len(rows)} दिनों का रिकॉर्ड है।"
+        )
+    if current is None:
+        lines.append("പൂർത്തിയായ ബില്ലുകൾ രേഖപ്പെടുത്തിയിട്ടില്ല." if ml else "कोई पूरा बिल दर्ज नहीं है।")
+    else:
+        count = sum(row["sales"] for row in rows)
+        revenue = rs(sum(row["revenue"] for row in rows))
+        lines.append(f"{count} ബില്ലുകളിൽ ആകെ {revenue}." if ml else f"{count} बिलों का कुल {revenue}।")
+    return _localized(card, "ശരാശരി ബിൽ" if ml else "औसत बिल", lines)
+
+
+def render(shop, spec, day, lang="en"):
+    lang = lang.lower().split("-")[0]
     topic = spec["topic"]
     period = spec.get("period", "day")
     mode = spec.get("view", "auto")
     if topic == "stock_value":
         check(period == "day" and mode in ("auto", "breakdown"), "I can value current stock only.")
-        return _stock_value(shop, day)
+        return _stock_value(shop, day, lang)
     if topic == "today":
         topic = "revenue"
     if mode == "breakdown" and topic in {
@@ -139,7 +184,7 @@ def render(shop, spec, day):
     dates, rows, current = window(end)
     lines = [f"{LABEL[period]} · {_format(current, unit)}"]
     if mode == "compare":
-        _, before, previous = window(day_after(end, -span))
+        previous_dates, before, previous = window(day_after(end, -span))
         label = (
             "Yesterday"
             if period == "day"
@@ -149,6 +194,11 @@ def render(shop, spec, day):
         )
         points = [(label, previous), (LABEL[period], current)]
         lines.append(f"{label} · {_format(previous, unit)}")
+        if span > 1:
+            lines.extend(
+                f"{name} · {window_dates[0]} to {window_dates[-1]}"
+                for name, window_dates in ((LABEL[period], dates), (label, previous_dates))
+            )
         if len(before) == len(rows) == span and current is not None and previous is not None:
             diff = current - previous
             change = (
@@ -188,14 +238,19 @@ def render(shop, spec, day):
         lines.append("Today so far compared with all of yesterday.")
     if topic in {"profit", "margin"} and any(row["unknown"] for row in rows):
         lines.append("Some purchase costs are missing.")
-    if topic == "average_bill" and rows:
-        lines.append(
-            f"{rs(sum(row['revenue'] for row in rows))} across {sum(row['sales'] for row in rows)} completed bills."
-        )
+    if topic == "average_bill":
+        if current is None:
+            lines.append("No completed bills recorded for this period.")
+        else:
+            lines.append(
+                f"{rs(sum(row['revenue'] for row in rows))} across {sum(row['sales'] for row in rows)} completed bills."
+            )
     if topic == "units_total":
         lines.append("Counts each product in its selling unit.")
     result = _card(title, lines, points, unit)
     if period != "yesterday" and topic in {"average_bill", "margin", "units_total", "collected"}:
         result["context"] = {"kind": topic, "period": period, "view": mode}
         result["period"] = period
+    if topic == "average_bill" and mode == "auto" and lang in {"ml", "hi", "hinglish"}:
+        return _average_bill(result, lang, period, rows, span, current)
     return result
