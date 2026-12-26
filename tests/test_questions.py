@@ -91,6 +91,8 @@ def test_requested_horizon_and_full_day_history(text, days):
 def counter(tmp_path, monkeypatch):
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.setenv("TINKILI_MODE", "local")
+    # This fixture exercises the local parser or its legacy provider contract.
+    monkeypatch.setenv("TINKILI_INTERPRETER", "offline")
     monkeypatch.setenv("SARVAM_API_KEY", "test-fixture")
     monkeypatch.setenv("TINKILI_DB", str(tmp_path / "shop.sqlite"))
     monkeypatch.setattr(main, "now", lambda: datetime.fromisoformat(DAY).replace(tzinfo=domain.IST))
