@@ -9,9 +9,9 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from app import main
-from app.auth import Principal
-from app.domain import IST, RuleError, money, start, view
-from app.transactions import execute
+from app.platform.auth import Principal
+from app.shop.domain import IST, RuleError, money, start, view
+from app.shop.transactions import execute
 
 DAY = "2026-12-25"
 DATE = datetime(2026, 12, 25, 14, 55, tzinfo=IST)
