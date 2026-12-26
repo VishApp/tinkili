@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { localeOptions } from './languages'
 import { formatDate, money, type Account, type Period } from './model'
-import { inCloud } from './api'
+import { CounterError, inCloud, ownerEnabled, pickupPreview, message, refresh } from './api'
 import { Icon } from './Art'
 import {
   type Route,
@@ -19,7 +20,11 @@ import {
 function Reveal() {
   const { hide, privacy } = useCounter()
   return (
-    <button className="round" aria-label={hide ? 'Show balances' : 'Hide balances'} onClick={privacy}>
+    <button
+      className="round"
+      aria-label={hide ? 'Show balances' : 'Hide balances'}
+      onClick={privacy}
+    >
       <Icon name={hide ? 'closed' : 'eye'} />
     </button>
   )
@@ -42,7 +47,11 @@ function AccountDetail({ a, route }: { a: Account; route: Route }) {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            review({ type: 'promise', customer: a.id, due: fieldData(e.currentTarget).value('due') })
+            review({
+              type: 'promise',
+              customer: a.id,
+              due: fieldData(e.currentTarget).value('due'),
+            })
           }}
         >
           <Field
@@ -206,12 +215,225 @@ export function Credit({ route }: { route: Route }) {
   )
 }
 
+function StockUpdate({ id }: { id?: string }) {
+  const { shop, review, busy } = useCounter()
+  const { t } = useWords()
+  const request = shop.requests.find((r) => r.item === id)
+  const pack = shop.products.find((p) => p.id === id)
+  const [method, setMethod] = useState<'cash' | 'upi'>('upi')
+  const [lang, setLang] = useState('en')
+  const [copy, setCopy] = useState('')
+  const [status, setStatus] = useState('')
+  const [failed, setFailed] = useState(false)
+  const [limited, setLimited] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const shared = request?.sharedOn
+  useEffect(() => {
+    if (!pack || !request || shared) return
+    let live = true
+    setFailed(false)
+    setLimited(false)
+    setCopy('')
+    setStatus('')
+    pickupPreview(shop.revision, pack.id, lang).then(
+      ({ text }) => {
+        if (live) setCopy(text)
+      },
+      (e) => {
+        if (live) {
+          setStatus(message(e))
+          setLimited(e instanceof CounterError && e.aiLimited)
+          setFailed(true)
+        }
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [pack, request, shared, shop.revision, lang])
+  if (!request || !pack?.qty)
+    return (
+      <>
+        <Title back="requests">Stock update</Title>
+        <p>This pack is unavailable.</p>
+      </>
+    )
+  async function share(clipboard: boolean) {
+    setChecking(true)
+    setStatus('')
+    try {
+      const latest = await refresh()
+      if (
+        latest.shopId !== shop.shopId ||
+        latest.revision !== shop.revision ||
+        latest.today !== shop.today
+      ) {
+        setCopy('')
+        setFailed(true)
+        setStatus('Stock may have changed. Reload before sharing.')
+        return
+      }
+      if (clipboard) {
+        await navigator.clipboard.writeText(copy)
+        setStatus('Copied. Paste it into your status or a customer chat.')
+      } else {
+        await navigator.share({ text: copy })
+        setStatus('If you posted the update, mark it as shared below.')
+      }
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return
+      setStatus(
+        navigator.onLine
+          ? 'Check stock, then press and hold the message to copy it.'
+          : 'Reconnect to check stock.',
+      )
+    } finally {
+      setChecking(false)
+    }
+  }
+  return (
+    <>
+      <Title back="requests">{shared ? 'Record pickup' : 'Share stock update'}</Title>
+      <div className="pack-summary">
+        <span className="symbol">
+          <Icon name={shared ? 'basket' : 'magic'} size={21} />
+        </span>
+        <div className="grow">
+          <h3>{pack.name}</h3>
+          <p className="small">
+            {shared
+              ? 'Shared ' + formatDate(shared)
+              : request.count +
+                (request.count === 1 ? ' request' : ' requests') +
+                ' in 7 days'}{' '}
+            · {pack.qty} available
+          </p>
+        </div>
+        <b>{money(pack.price)}</b>
+      </div>
+      {shared ? (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            review({
+              type: 'pickup',
+              item: pack.id,
+              qty: fieldData(e.currentTarget).number('qty')!,
+              method,
+            })
+          }}
+        >
+          <p className="noterow">
+            Use this for a new purchase from your update. Skip it if you already billed the
+            customer.
+          </p>
+          <Field
+            label="Quantity picked up"
+            name="qty"
+            type="number"
+            min={1}
+            max={pack.qty}
+            step={1}
+            inputMode="numeric"
+            defaultValue={1}
+            required
+          />
+          <Options
+            choices={[
+              ['cash', t('Cash')],
+              ['upi', 'UPI'],
+            ]}
+            value={method}
+            onChange={setMethod}
+          />
+          <ReviewButton>Review pickup sale</ReviewButton>
+        </form>
+      ) : (
+        <>
+          <label className="row">
+            Message language
+            <select
+              className="update-language"
+              value={lang}
+              disabled={checking}
+              onChange={(e) => setLang(e.target.value)}
+            >
+              <option value="en">English</option>
+              <option value="hinglish">Hinglish</option>
+              {shop.voice &&
+                localeOptions
+                  .filter((l) => l.id !== 'en')
+                  .map((l) => (
+                    <option value={l.id} key={l.id}>
+                      {l.native}
+                    </option>
+                  ))}
+            </select>
+          </label>
+          {copy && (
+            <p className="customer-copy" dir="auto">
+              {copy}
+            </p>
+          )}
+          <p role="status" className={failed ? 'error' : 'small'}>
+            {status ||
+              (!copy
+                ? 'Checking stock…'
+                : 'Share on WhatsApp Status or with someone who asked. You choose who sees it.')}
+          </p>
+          {limited ? (
+            <div className="actionrow">
+              <button className="alt" onClick={() => setLang('en')}>
+                English
+              </button>
+              <button className="alt" onClick={() => setLang('hinglish')}>
+                Hinglish
+              </button>
+            </div>
+          ) : failed && (
+            <button className="alt" onClick={() => location.reload()}>
+              Reload shop
+            </button>
+          )}
+          {copy && (
+            <div className="actionrow">
+              {typeof navigator.share === 'function' && (
+                <button className="action" disabled={checking} onClick={() => share(false)}>
+                  Share
+                </button>
+              )}
+              <button
+                className={typeof navigator.share === 'function' ? 'alt' : 'action'}
+                disabled={checking}
+                onClick={() => share(true)}
+              >
+                Copy message
+              </button>
+            </div>
+          )}
+          {copy && (
+            <button
+              className="link"
+              disabled={busy || checking}
+              onClick={() => review({ type: 'shared', item: pack.id })}
+            >
+              <Icon name="tick" size={17} />I shared this
+            </button>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
 export function Reports({ route }: { route: Route }) {
   const { shop, open, hide, review } = useCounter(),
     { t, english } = useWords()
   const [range, setRange] = useState<Period>(route.period || 'day')
   const report = shop.reports[range]
   const show = (amount: number) => (hide ? '••••' : money(amount))
+  if (route.page === 'outreach') return <StockUpdate id={route.id} />
   if (route.page === 'request')
     return (
       <>
@@ -249,18 +471,42 @@ export function Reports({ route }: { route: Route }) {
     return (
       <>
         <Title back="today">{t('Missing items')}</Title>
-        <p className="small">Requests for items you couldn’t supply in the last 7 days.</p>
+        <p className="small">
+          What people couldn’t buy in the last 7 days. Share an update when the exact pack arrives.
+        </p>
         <div>
-          {shop.requests.map((r) => (
-            <Entry
-              icon="ask"
-              key={r.name}
-              title={r.name}
-              description={formatDate(r.last)}
-              end={r.count}
-              onClick={() => open('request', r.name)}
-            />
-          ))}
+          {shop.requests.map((r) => {
+            const p = shop.products.find((p) => p.id === r.item)
+            return (
+              <div key={r.name} className="request-pack">
+                <Entry
+                  icon={p?.qty ? 'magic' : 'ask'}
+                  title={r.name}
+                  description={
+                    (r.count
+                      ? r.count + (r.count === 1 ? ' request' : ' requests')
+                      : 'Recent update') + (p ? ' · ' + p.qty + ' available' : ' · Not stocked')
+                  }
+                  onClick={() => open('request', r.name)}
+                />
+                <button
+                  className={p?.qty ? 'action' : 'alt'}
+                  onClick={() =>
+                    p ? open(p.qty ? 'outreach' : 'receive', p.id) : open('new', r.name)
+                  }
+                >
+                  {r.sharedOn
+                    ? 'Record pickup'
+                    : p?.qty
+                      ? 'Share stock update'
+                      : p
+                        ? 'Receive stock'
+                        : 'Add this pack'}
+                  <Icon name="arr" size={17} />
+                </button>
+              </div>
+            )
+          })}
         </div>
         <button className="action" onClick={() => open('request')}>
           <Icon name="add" size={18} />
@@ -330,12 +576,24 @@ export function Reports({ route }: { route: Route }) {
           <b dir="ltr">{show(report.profit)}</b>
         </div>
       </div>
+      {report.pickups > 0 && (
+        <div className="pickup-total">
+          <Icon name="basket" size={21} />
+          <span className="grow">
+            {report.pickups} {report.pickups === 1 ? 'pickup' : 'pickups'}
+            {report.online ? '' : ' from updates'}
+            <small>Included in sales</small>
+          </span>
+          <strong>{show(report.pickupRevenue)}</strong>
+        </div>
+      )}
       {!report.profitKnown && (
         <p className="small warn">Profit includes only items with a recorded cost.</p>
       )}
       <div className="noterow breakdown">
         <DataRow label={t('Cash')}>{show(report.cash)}</DataRow>
         <DataRow label="UPI">{show(report.upi)}</DataRow>
+        {Boolean(report.online) && <DataRow label="Online pickup">{show(report.online!)}</DataRow>}
         <DataRow label={t('Credit')}>{show(report.credit)}</DataRow>
         <DataRow label="Older credit collected">{show(report.collected)}</DataRow>
       </div>
@@ -350,6 +608,11 @@ export function Reports({ route }: { route: Route }) {
         <Entry
           icon="ask"
           title={t('Missing items')}
+          description={
+            shop.requests.some((r) => r.sharedOn)
+              ? 'Record a pickup from your update'
+              : 'See requests and share what’s in stock'
+          }
           end={shop.requests.reduce((sum, x) => sum + x.count, 0)}
           onClick={() => open('requests')}
         />
@@ -403,21 +666,23 @@ export function History() {
           </details>
         ))}
       </div>
-      {!shop.history.length && <p className="small">Your next confirmed action will appear here.</p>}
+      {!shop.history.length && (
+        <p className="small">Your next confirmed action will appear here.</p>
+      )}
       <footer className="shop-settings">
-        <strong>{shop.demo ? 'Sample shop' : 'Owner account'}</strong>
+        <strong>{shop.demo ? 'Shop data' : 'Owner account'}</strong>
         <p className="small">
           {shop.demo
-            ? 'Fictional stock, bills and accounts in your private session.'
+            ? 'Temporary records expire after 24 hours. Use fictional details only.'
             : 'Your signed-in shop records are private.'}
         </p>
         <div className="row">
           {shop.demo && (
             <button className="link" onClick={() => review({ type: 'reset' })}>
-              Reset sample shop
+              Reset shop data
             </button>
           )}
-          {inCloud() && (
+          {inCloud() && (!shop.demo || ownerEnabled()) && (
             <button className="link" onClick={() => account(shop.demo)}>
               {shop.demo ? 'Owner sign-in' : 'Sign out'}
             </button>
