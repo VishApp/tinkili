@@ -38,7 +38,7 @@ const stages = {
 const routes = {
   model: 'Sarvam 105B',
   local: 'Matched locally',
-  remembered: 'Approved question',
+  remembered: 'Confirmed wording',
 }
 type Outcome = keyof typeof outcomes
 type EventRow = {
