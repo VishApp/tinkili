@@ -162,6 +162,7 @@ export const propose = (
   reconsider = false,
   guide?: Plan['guide'],
   replyLang?: string,
+  receipt?: string,
 ) =>
   request<Plan>('plan', {
     lang: lang + '-IN',
@@ -172,12 +173,14 @@ export const propose = (
           text: input,
           reconsider,
           guide,
+          receipt,
           draft,
           inputLang,
           context: prior && 'period' in prior
             ? {
                 kind: prior.kind,
                 period: prior.period,
+                horizon: 'horizon' in prior ? prior.horizon : undefined,
                 ...(prior.kind === 'credit' && {
                   scope: prior.scope, account: prior.account, revision: prior.revision,
                 }),
@@ -192,6 +195,7 @@ export const propose = (
 export const pickupPreview = (revision: number, item: string, lang: string) =>
   request<{ text: string }>('pickup-preview', { revision, item, lang })
 export const confirmPlan = (token: string) => request<Shop>('confirm', { token })
+export const discardPlan = (token: string) => request('discard', { token })
 export async function hear(blob: Blob, lang: string) {
   const form = new FormData()
   form.append('lang', lang === 'auto' ? 'auto' : lang + '-IN')
