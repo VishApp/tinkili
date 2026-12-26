@@ -6,8 +6,9 @@ import re
 from app.platform import activity
 from app.reports import item_sales
 
-from . import language, learning, questions, receiving, sarvam
+from . import language, learning, patterns, questions, receiving, sarvam
 from .schemas import Plan
+from .words import remove_label
 
 
 def normalize(text):
@@ -15,7 +16,51 @@ def normalize(text):
     return raw.replace("thirty days", "30 days").replace("seven days", "7 days")
 
 
-def command(turn, public, day, previous):
+class CounterInterpreter:
+    """One decision per turn, after local parsing and before a general model call."""
+
+    def __init__(self, turn, products, state, user, key, charge):
+        self.turn = turn
+        self.products = products
+        self.accounts = state["accounts"].values()
+        self.rules = state.get("phrases", {})
+        self.user = user
+        self.key = key
+        self.charge = charge
+        self.route = None
+        self.candidate = None
+
+    def resolve(self, allowed=("receive", "sale", "buy")):
+        turn = self.turn
+        if turn.guide or turn.receipt or turn.reconsider:
+            return None
+        if any(
+            remove_label(turn.text.casefold(), label.casefold())[1]
+            for account in self.accounts
+            for label in [account["name"], *account.get("aliases", [])]
+        ):
+            return None
+        binding = patterns.bind(
+            turn.text, self.products, self.user, self.key, turn.inputLang or turn.lang, "counter"
+        )
+        if not binding:
+            return None
+        intent = binding.recall(self.rules, allowed)
+        if intent:
+            self.route = "remembered"
+        else:
+            self.route = "model"
+            intent = patterns.classify(turn.text, binding, allowed, self.key, self.charge)
+            if not intent:
+                return questions.clarify(
+                    "I’m unsure what changed. Is this a delivery, sale or buy list entry?"
+                )
+            if not turn.draft or intent == "receive":
+                self.candidate = binding.fingerprint
+        return binding.action(intent)
+
+
+def command(turn, public, day, previous, resolve=None):
     """Resolve explicit operations before a question, remembered report or active bill."""
     raw = normalize(turn.text).replace("’", "'")
     if previous and receiving.cancelled(raw):
@@ -48,7 +93,9 @@ def command(turn, public, day, previous):
         return questions.clarify(
             "Check History for past deliveries. For current quantities, ask what’s in stock."
         )
-    receipt = receiving.turn(turn.text, public["products"], public["accounts"], day, previous)
+    receipt = receiving.turn(
+        turn.text, public["products"], public["accounts"], day, previous, resolve
+    )
     if receipt:
         return receipt
     if (
@@ -102,19 +149,30 @@ def command(turn, public, day, previous):
             cat = language.Catalog(public["products"], public["accounts"])
             wording = language.normalize(text)
             if re.search(r"\b(?:list|stock|inventory)\b", text):
-                return language._inventory(wording, cat) or questions.clarify(
+                local = language._inventory(wording, cat)
+                if (
+                    not local
+                    and resolve
+                    and re.search(
+                        r"\b(?:to|on) (?:(?:the|my|our) )?(?:buy|shopping|purchase) list$", text
+                    )
+                ):
+                    local = resolve(("buy",))
+                return local or questions.clarify(
                     "Say “received 5 milk” to add stock, “set stock of milk to 5” for a count, or “buy 5 milk” for the list."
                 )
             if re.match(r"^(?:sell|bill|set|update|change|watch) ", text) and text != raw:
-                return language._parse(wording, cat) or questions.clarify(
-                    "Check the item and quantity."
-                )
+                local = language._parse(wording, cat)
+                if not local and resolve and text.startswith(("sell ", "bill ")):
+                    local = resolve(("sale",))
+                return local or questions.clarify("Check the item and quantity.")
         except language._Unclear as exc:
             return questions.clarify(str(exc))
     return None
 
 
-def select(turn: Plan, text, public, db, shop_id, key, charge):
+def select(turn: Plan, text, public, db, shop_id, interpreter):
+    key, charge = interpreter.key, interpreter.charge
     if not turn.reconsider:
         if (
             key
@@ -152,8 +210,9 @@ def select(turn: Plan, text, public, db, shop_id, key, charge):
         charge,
         report_resolver=resolve if key else None,
         force_report=turn.reconsider,
+        operation_resolver=interpreter.resolve,
     )
-    return action, route
+    return action, interpreter.route or route
 
 
 def record_report(result, route, turn, text, action, db, shop_id, key):
