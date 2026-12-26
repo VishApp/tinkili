@@ -1,7 +1,167 @@
-from .domain import account, check, money, product, rs, view
+from datetime import date
+
+from . import balances
+from .domain import check, day_after, forecast, money, product, rs, rupees, view
 
 
-def answer(s, a, day):
+def _sales_insight(s, r, period, topic):
+    profit = topic == "profit"
+    if period == "day":
+        series = [
+            {"label": label, "value": r[label.lower()]}
+            for label in ("Cash", "UPI", "Online", "Credit")
+        ]
+    else:
+        series = []
+        for offset in range(7 if period == "week" else 30):
+            dt = day_after(r["start"], offset)
+            record = s["days"].get(dt)
+            value = None
+            if record and not (profit and record["unknown"]):
+                value = rupees(record["profit" if profit else "revenue"])
+            series.append(
+                {
+                    "label": date.fromisoformat(dt).strftime("%d %b"),
+                    "value": value,
+                }
+            )
+    return {
+        "kind": "sales",
+        **({"metric": "profit"} if profit else {}),
+        "period": period,
+        "series": series,
+        "revenue": r["revenue"],
+        "profit": r["profit"],
+        "profitKnown": r["profitKnown"],
+    }
+
+
+def _restock(s, products, day, span):
+    rows = []
+    for item in products:
+        pack = s["products"][item["id"]]
+        count, sold, target = forecast(s, pack, day, span)
+        name = pack["name"]
+        if target is not None:
+            more = max(0, target - item["qty"])
+            days = "day" if count == 1 else "days"
+            detail = (
+                f"{name} · {sold} sold in {count} full {days} · {target} projected, "
+                f"{item['qty']} available · add {more} ({pack['unit']})"
+            )
+        else:
+            more = None
+            detail = f"{name} · no recorded full day in stock yet"
+        rows.append(({"label": name, "value": more}, detail))
+    rows.sort(key=lambda row: not row[0]["value"])
+    series = [point for point, _ in rows]
+    needed = sum(bool(point["value"]) for point in series)
+    if not series:
+        summary = "Add products and record sales before estimating demand."
+    elif all(point["value"] is None for point in series):
+        summary = "No estimate yet. Record a full day of in-stock sales first."
+    elif len(series) == 1 and needed:
+        summary = f"{series[0]['label']} needs about {series[0]['value']} more. Buy in stages."
+    elif needed:
+        summary = f"Restock {needed} {'item' if needed == 1 else 'items'}. Buy in stages."
+    else:
+        summary = "No extra stock needed for items with recorded history."
+    lines = [summary, "Based on full in-stock days recorded in the last 30 days, excluding today."]
+    if needed:
+        lines.append("Check expiry dates before each purchase.")
+    lines.extend(detail for _, detail in rows)
+    return lines, {"kind": "restock", "days": span, "series": series}
+
+
+def _inventory(s, products, day, span):
+    rows = []
+    for x in products:
+        days, sold, target = forecast(s, s["products"][x["id"]], day, span)
+        rows.append(
+            {
+                "name": x["name"],
+                "unit": x["unit"],
+                "available": x["qty"],
+                "buy": None if target is None else max(0, target - x["qty"]),
+                "days": days,
+                "sold": sold,
+            }
+        )
+    rows.sort(key=lambda row: (not row["buy"], row["available"] != 0))
+    needed = [x for x in rows if x["buy"]]
+    stocked = sum(x["available"] > 0 for x in rows)
+    if not rows:
+        return ["Add a product in Stock to start tracking it."], []
+    summary = f"{stocked} of {len(rows)} products in stock."
+    if len(rows) == 1:
+        summary = f"{rows[0]['name']} · {rows[0]['available']} available."
+    missing = sum(x["buy"] is None for x in rows)
+    if needed:
+        picks = ", ".join(f"{x['name']} × {x['buy']}" for x in needed[:3])
+        others = f" and {len(needed) - 3} more" if len(needed) > 3 else ""
+        plan = f"For the next {span} days, buy {picks}{others}."
+    elif missing == len(rows):
+        plan = "Record a full day of in-stock sales before estimating demand."
+    else:
+        plan = f"Enough for the next {span} days on items with recorded sales history."
+    lines = [summary, plan]
+    if 0 < missing < len(rows):
+        lines.append(f"No full day of sales history for {missing} of these products.")
+    return lines, rows
+
+
+def _sales_brief(r, period, lang):
+    n = r["sales"]
+    title, sales, gross, partial, cash, online, credit, collected = {
+        "en": (
+            {"day": "Today", "week": "Last 7 days", "month": "Last 30 days"}[period]
+            + f" · {n} "
+            + ("bill" if n == 1 else "bills"),
+            "Sales",
+            "Gross profit",
+            "known costs only",
+            "Cash",
+            "Online",
+            "Credit",
+            "Old credit collected",
+        ),
+        "hi": (
+            {"day": "आज", "week": "पिछले 7 दिन", "month": "पिछले 30 दिन"}[period] + f" · {n} बिल",
+            "बिक्री",
+            "सकल मुनाफ़ा",
+            "सिर्फ़ दर्ज लागत के आधार पर",
+            "नकद",
+            "ऑनलाइन",
+            "उधार",
+            "पुराने उधार की वसूली",
+        ),
+        "ml": (
+            {"day": "ഇന്ന്", "week": "കഴിഞ്ഞ 7 ദിവസം", "month": "കഴിഞ്ഞ 30 ദിവസം"}[period]
+            + f" · {n} ബിൽ",
+            "വിൽപ്പന",
+            "മൊത്ത ലാഭം",
+            "രേഖപ്പെടുത്തിയ ചെലവുകൾ മാത്രം",
+            "പണം",
+            "ഓൺലൈൻ",
+            "കടം",
+            "പഴയ കടത്തിൽ നിന്ന് ലഭിച്ചത്",
+        ),
+    }[lang]
+    if r["profit"] < 0:
+        gross = {"en": "Gross loss", "hi": "सकल घाटा", "ml": "മൊത്ത നഷ്ടം"}[lang]
+    methods = [f"{cash} ₹{r['cash']}", f"UPI ₹{r['upi']}"]
+    if r["online"]:
+        methods.append(f"{online} ₹{r['online']}")
+    methods.append(f"{credit} ₹{r['credit']}")
+    return title, [
+        f"{sales} · ₹{r['revenue']}",
+        f"{gross} · ₹{abs(r['profit'])}" + ("" if r["profitKnown"] else f" ({partial})"),
+        " · ".join(methods),
+        f"{collected} · ₹{r['collected']}",
+    ]
+
+
+def answer(s, a, day, lang="en"):
     v = view(s, day)
     period = a.get("period", "day")
     check(period in ("day", "week", "month"), "Choose today, 7 days or 30 days.")
@@ -12,7 +172,30 @@ def answer(s, a, day):
     products = [x for x in v["products"] if not p or p["id"] == x["id"]]
     tab = "stock"
     label = {"day": "Today", "week": "Last 7 days", "month": "Last 30 days"}[period]
-    if t in ("stock", "price"):
+    extra = {}
+    if t in (
+        "inventory",
+        "restock",
+        "stock",
+        "items_sold",
+        "top",
+        "slow",
+        "unsold",
+        "out",
+        "profit",
+        "bills",
+    ):
+        extra["context"] = {"kind": t, "period": period, **({"item": p["id"]} if p else {})}
+    span = {"day": 2, "week": 7, "month": 30}[period]
+    if t == "inventory":
+        title = "Stock & restock"
+        lines, extra["stockRows"] = _inventory(s, products, day, span)
+    elif t == "out":
+        title = "Out of stock"
+        lines = [f"{x['name']} · 0 available" for x in products if not x["qty"]]
+        if products and not lines:
+            lines = ["All listed products have stock available."]
+    elif t in ("stock", "price"):
         title = "Available stock" if t == "stock" else "Selling prices"
         lines = [
             f"{x['name']} · {x['qty']} available · {rs(money(x['price']))}/{x['unit']}"
@@ -29,6 +212,9 @@ def answer(s, a, day):
             if b["expiry"]
         ]
         lines.sort()
+    elif t == "restock" and period in ("week", "month"):
+        title = f"{span}-day restock estimate"
+        lines, extra["insight"] = _restock(s, products, day, span)
     elif t == "restock":
         title = "Buy for the next two days"
         lines = [
@@ -36,46 +222,93 @@ def answer(s, a, day):
             for x in products
             if x["suggested"] or p
         ]
+        if not lines:
+            lines = _inventory(s, products, day, span)[0][1:] or ["Add a product in Stock first."]
     elif t == "list":
         title = "Buying list"
         lines = [
             f"{x['name']} × {x['qty']}" + (" · watching" if x["watch"] else "") for x in v["buy"]
         ]
+    elif t == "pickups":
+        title, tab = label + " · pickup sales", "requests"
+        bills = "bill" if r["pickups"] == 1 else "bills"
+        lines = [f"{r['pickups']} linked {bills} · ₹{r['pickupRevenue']} included in sales"]
+        by_id = {x["id"]: x for x in products}
+        for request in v["requests"]:
+            item = by_id.get(request["item"])
+            if item and item["qty"]:
+                status = "Shared" if request["sharedOn"] else "Ready to share"
+                lines.append(f"{status} · {item['name']} · ₹{item['price']} each")
+        if len(lines) == 1:
+            lines.append("No recently requested packs in stock to share.")
     elif t == "requests":
-        title = "Unfilled requests · 7 days"
-        lines = [f"{x['name']} · {x['count']} requests" for x in v["requests"]]
+        title, tab = "Unfilled requests · 7 days", "requests"
+        lines = [f"{x['name']} · {x['count']} requests" for x in v["requests"] if x["count"]]
     elif t == "credit":
-        title, tab = "Outstanding balances", "credit"
-        accounts = s["accounts"].values()
-        if a.get("customer") or a.get("supplier"):
-            role = "customer" if a.get("customer") else "supplier"
-            accounts = [account(s, role, a[role])]
-        lines = [
-            f"{x['name']} · {rs(x['balance'])} "
-            + ("owed to you" if x["kind"] == "customer" else "you owe")
-            + (" · due " + x["due"] if x["due"] else "")
-            for x in accounts
-        ]
-        if not a.get("supplier") and not a.get("customer"):
-            lines.extend(
-                f"{x['name']} requested {rs(x['amount'])} · pending"
-                for x in s["creditRequests"].values()
-            )
-    elif t in ("top", "slow"):
-        title, tab = (
-            label + (" · top sellers" if t == "top" else " · slow sellers"),
-            "today",
-        )
-        lines = [f"{x['name']} · {x['qty']} sold" for x in r[t]]
+        return balances.report(s, a, lang)
+    elif t in ("top", "slow", "items_sold", "unsold"):
+        labels = {
+            "top": "top sellers",
+            "slow": "slow sellers",
+            "items_sold": "items sold",
+            "unsold": "no sales",
+        }
+        title, tab = f"{label} · {labels[t]}", "today"
+        ranked = r["slow" if t == "slow" else "top"]
+        if t == "unsold":
+            sold = {x["name"] for x in ranked}
+            lines = [
+                f"{x['name']} · {x['qty']} available" for x in products if x["name"] not in sold
+            ]
+            if products and not lines:
+                lines = ["Every listed product has a recorded sale in this period."]
+        else:
+            lines = [f"{x['name']} · {x['qty']} sold" for x in ranked]
+            if not lines and t != "slow":
+                lines = ["No completed sales recorded for this period."]
+    elif t == "bills":
+        title, tab = f"{label} · {r['sales']} " + ("bill" if r["sales"] == 1 else "bills"), "today"
+        lines = [f"Completed pickups · {r['pickups']}", f"Sales · ₹{r['revenue']}"]
+    elif t in ("cash", "upi", "online", "credit_sales"):
+        method = {"cash": "Cash", "upi": "UPI", "online": "Online", "credit_sales": "Credit"}[t]
+        title, tab = f"{label} · {method} sales", "today"
+        lines = [f"{method} · ₹{r[method.lower()]}", f"Total sales · ₹{r['revenue']}"]
+        if t == "credit_sales" and lang.split("-")[0] in ("ml", "hi", "hinglish"):
+            extra["original"] = "\n".join([title, *lines])
+            ml = lang.startswith("ml")
+            when = {
+                "day": ("ഇന്ന്", "आज"),
+                "week": ("കഴിഞ്ഞ 7 ദിവസം", "पिछले 7 दिन"),
+                "month": ("കഴിഞ്ഞ 30 ദിവസം", "पिछले 30 दिन"),
+            }[period][0 if ml else 1]
+            title = when + (" · കടമായി വിറ്റത്" if ml else " · उधार बिक्री")
+            lines = [
+                ("കടം" if ml else "उधार") + f" · ₹{r['credit']}",
+                ("ആകെ വിൽപ്പന" if ml else "कुल बिक्री") + f" · ₹{r['revenue']}",
+            ]
+    elif t == "profit" and p:
+        title, tab = f"{label} · {p['name']}", "today"
+        row = next((x for x in r["top"] if x["name"] == p["name"]), None)
+        if not row:
+            lines = ["No completed sales of this product in this period."]
+        else:
+            lines = [f"Gross profit · ₹{row['profit']}", f"{row['qty']} sold"]
+            if not r["profitKnown"]:
+                lines.append("Only known costs included. Some sales are missing costs.")
     elif t in ("profit", "revenue", "today"):
-        title, tab = label + " · " + str(r["sales"]) + " bills", "today"
-        lines = [
-            f"Sales · ₹{r['revenue']}",
-            f"Gross profit · ₹{r['profit']}"
-            + (" (known costs only)" if not r["profitKnown"] else ""),
-            f"Cash ₹{r['cash']} · UPI ₹{r['upi']} · Credit ₹{r['credit']}",
-            f"Old credit collected · ₹{r['collected']}",
-        ]
+        tab = "today"
+        if t != "profit" or period != "day":
+            extra["insight"] = _sales_insight(s, r, period, t)
+        title, lines = _sales_brief(r, period, "en")
+        if t == "profit":
+            title = label + " · gross " + ("loss" if r["profit"] < 0 else "profit")
+            lines = [lines[1], lines[0]]
+        code = lang.lower().replace("_", "-").split("-")[0]
+        if code == "hinglish":
+            code = "hi"
+        if code in {"hi", "ml"} and t != "profit":
+            extra["original"] = "\n".join([title, *lines])
+            title, lines = _sales_brief(r, period, code)
         if t == "profit" and r["profitKnown"] and r["top"]:
             lines += [
                 f"{x['name']} · ₹{x['profit']} profit"
@@ -95,4 +328,5 @@ def answer(s, a, day):
         lines=lines[:40] or ["No matching records yet."],
         tab=tab,
         period=period,
+        **extra,
     )
