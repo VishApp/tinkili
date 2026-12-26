@@ -4,14 +4,15 @@ import { CounterError, hear, message, request as fetchData } from '../shared/api
 import type { Comparison } from './market'
 import { useWords } from '../shared/ui'
 import { useSettings } from '../shared/Preferences'
-import { capture } from '../shared/speech'
+import { listen } from '../shared/deviceSpeech'
 import { comparisonText, listRequest } from './discovery'
 import type { OrderControl } from '../orders/orders'
-import type { Line } from '../shared/model'
+import type { Goods, Line } from '../shared/model'
 import './shopper-voice.css'
 
 export type Search = { text: string; lang?: string; manual?: boolean }
 export function ShopperVoice({
+  products,
   list,
   busy = false,
   add,
@@ -22,6 +23,7 @@ export function ShopperVoice({
   onComparison,
   dock,
 }: {
+  products: Goods[]
   dock: { left: ReactNode; right: ReactNode }
   onComparison?: (response: Comparison) => void
   list?: OrderControl['list']
@@ -33,10 +35,10 @@ export function ShopperVoice({
   basket?: Line[]
 }) {
   const { t, locale } = useWords()
-  const { speech } = useSettings()
+  const { speech, device } = useSettings()
   const [note, notify] = useState('')
   const [phase, set] = useState<'idle' | 'opening' | 'listening' | 'working'>('idle')
-  const stop = useRef<ReturnType<typeof capture> | undefined>(undefined)
+  const stop = useRef<ReturnType<typeof listen> | undefined>(undefined)
   const generation = useRef(0)
   const pendingVoice = useRef<AbortController | null>(null)
   const submitted = useRef<string | undefined>(undefined)
@@ -56,6 +58,7 @@ export function ShopperVoice({
     stop.current = undefined
     set('idle')
   }
+  useLayoutEffect(cancel, [device, speech])
   useEffect(() => {
     const hide = () => {
       if (document.hidden) cancel()
@@ -88,13 +91,13 @@ export function ShopperVoice({
       const request = { text: text.trim(), lang: lang || locale.id + '-IN' }
       submitted.current = request.text
       search(request)
-      const shopping = onComparison && comparisonText(text)
+      const shopping = onComparison && comparisonText(text, products)
       if (onComparison && shopping) {
         comparison = request
         const result = await fetchData<Comparison>('stores/list', { ...request, text: shopping }, controller.signal)
         if (seq !== generation.current) return
         onComparison(result)
-      } else if (list && listRequest(text)) {
+      } else if (list && listRequest(text, products)) {
         const data = await list(request.text, request.lang, controller.signal)
         if (seq !== generation.current) return
         latestAdd.current?.(data.items, basket ?? [], data.wording)
@@ -122,10 +125,12 @@ export function ShopperVoice({
     const seq = ++generation.current
     set('opening')
     notify('')
-    stop.current = capture(
+    stop.current = listen(
+      device,
+      speech,
       () => set('listening'),
-      (blob) => {
-        if (seq === generation.current) void process(blob, seq)
+      (data) => {
+        if (seq === generation.current) void process(data, seq)
       },
       (e) => {
         if (seq === generation.current) {
