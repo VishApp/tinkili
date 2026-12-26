@@ -1,8 +1,8 @@
 import { useId, useState } from 'react'
-import { Icon } from './Art'
-import { ProductPhoto } from './ProductPhoto'
-import { useWords } from './ui'
-import { money } from './model'
+import { Icon } from '../shared/Art'
+import { ProductPhoto } from '../shared/ProductPhoto'
+import { useWords } from '../shared/ui'
+import { money } from '../shared/model'
 import {
   type Order,
   type Step,
