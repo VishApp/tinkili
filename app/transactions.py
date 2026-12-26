@@ -1,5 +1,6 @@
 """Preview and commit use precisely the same transaction rules."""
 
+import re
 from copy import deepcopy
 from uuid import uuid4
 
@@ -19,7 +20,10 @@ from .domain import (
     norm,
     out_on,
     product,
+    requested_item,
     rs,
+    sellable,
+    shared_on,
     start,
     take,
     view,
@@ -28,10 +32,12 @@ from .domain import (
 FIELDS = {
     "sale": "items customer method paid due",
     "change": "items",
-    "product": "item name price cost qty unit aliases barcode shelf expiry",
+    "product": "item name price cost qty unit aliases barcode shelf expiry photo",
     "receive": "item qty cost expiry supplier paid due",
     "payment": "customer supplier amount method",
     "request": "name qty",
+    "shared": "item",
+    "pickup": "item qty method",
     "credit_request": "customer amount",
     "resolve_credit": "customer",
     "promise": "customer supplier due",
@@ -39,7 +45,7 @@ FIELDS = {
     "buy": "item qty",
     "undo": "",
     "reset": "",
-    "query": "topic period item customer supplier",
+    "query": "topic period item customer supplier view scope",
     "clarify": "message",
 }
 
@@ -76,6 +82,12 @@ def items(s, a, change=False):
     return result
 
 
+def customer_key(s, ref):
+    name = clean(ref, "customer", 60)
+    acc = s["accounts"].get(name)
+    return norm(acc["name"] if acc and acc["kind"] == "customer" else name)
+
+
 def combine(s, a, draft=None):
     t = validate(a)
     if t not in ("sale", "change"):
@@ -107,7 +119,7 @@ def combine(s, a, draft=None):
     check(any(current.values()), "Use Cancel to clear this bill.")
     if draft and a.get("customer") and draft.get("customer"):
         check(
-            norm(clean(a["customer"])) == norm(clean(draft["customer"])),
+            customer_key(s, a["customer"]) == customer_key(s, draft["customer"]),
             "Start another bill for a different customer.",
         )
     return {
@@ -116,6 +128,59 @@ def combine(s, a, draft=None):
         "type": "sale",
         "items": [{"item": k, "qty": v} for k, v in current.items() if v],
     }
+
+
+def bill_question(s, a, draft, *, explicit_add=False):
+    """Offer interpretations of a spoken or typed follow-up before issuing a save token."""
+    if not draft or a.get("type") not in ("sale", "payment"):
+        return None
+    check(validate(draft) == "sale", "Select a bill first.")
+    current = items(s, draft)
+    named = a.get("customer") and draft.get("customer")
+    if named and customer_key(s, a["customer"]) != customer_key(s, draft["customer"]):
+        return None
+
+    def total(rows):
+        return sum(s["products"][k]["price"] * n for k, n in rows.items())
+
+    if a["type"] == "payment":
+        if not named:
+            return None
+        amount = money(a.get("amount"))
+        method = a.get("method", "cash")
+        updated = {**draft, "paid": a["amount"], "method": method}
+        if amount == total(current):
+            updated.pop("due", None)
+        return dict(
+            kind="choice",
+            title=f"Where does {rs(amount)} go?",
+            lines=["Set the amount paid on this bill", "Collect against old credit"],
+            choices=[updated, a],
+        )
+
+    incoming = items(s, a)
+    complete = current.keys() <= incoming.keys()
+    restated = named and ("paid" in a or "method" in a)
+    if not restated and (not complete or explicit_add):
+        return None
+    other = {**draft, **a}
+    if "method" in a and "paid" not in a:
+        other.pop("paid", None)
+        if a["method"] != "credit" and "due" not in a:
+            other.pop("due", None)
+    same_terms = all(other.get(k) == draft.get(k) for k in ("paid", "method", "due"))
+    repeated = current == incoming and same_terms and not (a.get("customer") and not named)
+    if repeated:
+        other = combine(s, a, draft)
+        title, label = "Same items again?", "Add the items again"
+    else:
+        title, label = "Which bill is right?", "Use revised bill"
+    return dict(
+        kind="choice",
+        title=title,
+        lines=[f"Keep this bill · {rs(total(current))}", f"{label} · {rs(total(items(s, other)))}"],
+        choices=[draft, other],
+    )
 
 
 def who(s, a):
@@ -139,17 +204,18 @@ def add_debt(acc, due, amount):
     )
 
 
-def sale(s, a, day):
+def sale(s, a, day, *, online_prices=None):
     d = s["days"].setdefault(day, daily())
     amount = 0
     lines = []
     for k, n in items(s, a).items():
         p = s["products"][k]
-        value = p["price"] * n
+        price = p["price"] if online_prices is None else online_prices[k]
+        value = price * n
         amount += value
         cost, missing, used = take(p, n, day)
         d["unknown"] += missing
-        margin = (n - missing) * p["price"] - cost
+        margin = (n - missing) * price - cost
         d["profit"] += margin
         d["units"][k] = d["units"].get(k, 0) + n
         d["margins"][k] = d["margins"].get(k, 0) + margin
@@ -162,7 +228,12 @@ def sale(s, a, day):
     check(paid <= amount, "Payment exceeds the bill.")
     check(method != "credit" or not paid, "Choose cash or UPI for the paid amount.")
     balance = amount - paid
-    if paid:
+    if online_prices is not None:
+        d["online"] = d.get("online", 0) + paid
+        d["pickups"] = d.get("pickups", 0) + 1
+        d["pickupRevenue"] = d.get("pickupRevenue", 0) + paid
+        lines.append(f"Online test payment · {rs(paid)}")
+    elif paid:
         d[method] += paid
         lines.append(f"{method.upper() if method == 'upi' else 'Cash'} · {rs(paid)}")
     if balance:
@@ -187,7 +258,7 @@ def sale(s, a, day):
 
 def replenish(p, n, expiry, day):
     if n:
-        if not available(p, day):
+        if not sellable(p, day):
             previous = out_on(p)
             if not p["since"]:
                 p["firstFull"] = day_after(day, 1)
@@ -210,7 +281,7 @@ def replenish(p, n, expiry, day):
             b["qty"] += n
         else:
             p["batches"].append(batch(n, expiry, p["cost"]))
-        check(available(p, day) <= 1_000_000, "Check the stock count.")
+        check(sellable(p, day) <= 1_000_000, "Check the stock count.")
 
 
 def edit_product(s, a, day):
@@ -231,6 +302,16 @@ def edit_product(s, a, day):
     else:
         p = product(s, a["item"])
     old = deepcopy(p)
+    if "photo" in a:
+        photo = a["photo"]
+        if photo is None:
+            p.pop("photo", None)
+        else:
+            check(
+                isinstance(photo, str) and re.fullmatch("[a-f0-9]{32}", photo),
+                "Upload a product photo first.",
+            )
+            p["photo"] = photo
     if "name" in a:
         p["name"] = clean(a["name"])
     if "unit" in a:
@@ -258,6 +339,11 @@ def edit_product(s, a, day):
     before = available(p, day)
     qty = count(a["qty"], True) if "qty" in a else before
     expiry = day_value(a.get("expiry"), day)
+    if p.get("reserved"):
+        check(
+            not expiry and qty == before and p["name"] == old["name"] and p["unit"] == old["unit"],
+            "This product is reserved for pickup. Receive deliveries or finish the order first.",
+        )
     if expiry and qty <= before:
         check(
             qty == before and qty and len(p["batches"]) == 1,
@@ -276,6 +362,9 @@ def edit_product(s, a, day):
     ]
     if not new and old["name"] != p["name"]:
         lines.append(f"Rename {old['name']} → {p['name']}")
+    if old.get("photo") != p.get("photo"):
+        verb = "Remove" if not p.get("photo") else "Replace" if old.get("photo") else "Add"
+        lines.append(f"{verb} product photo")
     for key, label in [
         ("shelf", "Shelf"),
         ("barcode", "Barcode"),
@@ -331,6 +420,31 @@ def update(s, a, day):
     t = validate(a)
     if t == "sale":
         return sale(s, a, day)
+    if t in ("shared", "pickup"):
+        p = requested_item(s, a.get("item"), day)
+        shared = shared_on(p, day)
+        if t == "shared":
+            check(
+                not shared, "Already marked as shared. Record a pickup only when a customer buys."
+            )
+            p["sharedOn"] = day
+            return f"Mark shared · {p['name']}", [
+                f"{rs(p['price'])} each · track pickups for 7 days.",
+                "Only mark this if you shared it. No message or sale is created.",
+            ]
+        check(shared, "Mark the stock update as shared before recording a pickup.")
+        qty = count(a.get("qty"))
+        check(a.get("method") in ("cash", "upi"), "Choose cash or UPI for this pickup.")
+        bill = dict(items=[dict(item=p["id"], qty=qty)], method=a["method"])
+        _, lines = sale(s, bill, day)
+        d = s["days"][day]
+        value = qty * p["price"]
+        d["pickups"] = d.get("pickups", 0) + 1
+        d["pickupRevenue"] = d.get("pickupRevenue", 0) + value
+        return f"Pickup sale · {rs(value)}", [
+            *lines,
+            f"From your update on {shared}. This creates one new sale.",
+        ]
     if t == "product":
         return edit_product(s, a, day)
     if t == "receive":
@@ -444,13 +558,35 @@ def execute(s, a, day, demo):
         h = s["history"][-1]
         return "Undo · " + h["title"], restored or ["Restore the previous records."]
     if t == "reset":
-        check(demo, "Reset is only available in the sample shop.")
-        s.update(start(True, day), revision=s["revision"], applied=s["applied"])
-        return "Reset sample shop", [
-            "Replace all demo changes with the original sample records. This cannot be undone."
+        check(demo, "Reset is unavailable for this account.")
+        check(
+            all(
+                o["status"] not in ("paid", "packing", "ready")
+                and not (o["status"] == "accepted" and o.get("checkout"))
+                and not o.get("verifying")
+                for o in s.get("orders", {}).values()
+            ),
+            "Finish payment checks and paid pickups before resetting shop data.",
+        )
+        revision, applied = s["revision"], s["applied"]
+        store_key = s.get("storeKey", "lakshmi")
+        s.clear()
+        s.update(start(True, day, store_key), revision=revision, applied=applied)
+        return "Reset shop data", [
+            "Replace your changes with the original records and disconnect all customers. This cannot be undone."
         ]
     before = {k: deepcopy(s[k]) for k in TABLES}
     title, lines = update(s, a, day)
+    for key, old in before["products"].items():
+        new = s["products"][key]
+        if new == old or t == "shared":
+            continue
+        if "sharedOn" in old and (
+            not shared_on(old, day)
+            or not available(new, day)
+            or any(old[k] != new[k] for k in ("name", "price", "unit", "aliases", "barcode"))
+        ):
+            new.pop("sharedOn", None)
     s["undo"] = {
         k: {
             i: before[k].get(i)
@@ -459,7 +595,7 @@ def execute(s, a, day, demo):
         }
         for k in TABLES
     }
-    if t in ("sale", "receive", "product", "watch"):
+    if t in ("sale", "pickup", "receive", "product", "watch"):
         watched = [
             p
             for p in view(s, day)["products"]
