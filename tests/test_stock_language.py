@@ -3,26 +3,30 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import domain, language, main, spoken, stock_language
+from app import main
+from app.assistant import sarvam, spoken
+from app.assistant.reports import report_for
+from app.reports import stock_language
+from app.shop import domain
 
 DAY = "2026-12-26"
 
 
 def localized(shop, lang, topic, **fields):
     spec = dict(type="query", topic=topic, **fields)
-    raw = main.report_for(shop, spec, DAY, "en")
+    raw = report_for(shop, spec, DAY, "en")
     before = deepcopy(raw)
     result = stock_language.localize(raw, lang, shop, spec, DAY)
     assert raw == before
     assert result["original"] == "\n".join([raw["title"], *raw["lines"]])
     assert all(result[k] == v for k, v in raw.items() if k not in ("lines", "title"))
-    assert language.matches_script(result["title"], lang)
+    assert sarvam.matches_script(result["title"], lang)
     assert len(set(result["lines"])) == len(result["lines"])
     speech = spoken.offer(
         result, lang, SimpleNamespace(role="owner", uid="test", shop_id="shop"), "test"
     )
-    assert language.matches_script(speech["speech"]["text"], lang)
-    assert speech["speech"]["lang"] == language._code(lang)
+    assert sarvam.matches_script(speech["speech"]["text"], lang)
+    assert speech["speech"]["lang"] == sarvam.language_code(lang)
     return result
 
 
@@ -103,7 +107,7 @@ def test_units_exact_pack_and_comparison_use_current_shop_only(lang):
 def test_no_changes_for_unsupported_language_other_topics_or_pretranslated_answers():
     shop = domain.start(True, DAY)
     spec = {"type": "query", "topic": "inventory"}
-    plan = main.report_for(shop, spec, DAY, "en")
+    plan = report_for(shop, spec, DAY, "en")
     for lang in ("en", "ta", "kn"):
         assert stock_language.localize(plan, lang, shop, spec, DAY) is plan
     for other in ({"kind": "review"}, {"kind": "answer", "original": "already localized"}):
@@ -120,7 +124,7 @@ def test_english_screen_independent_voice_no_translation_call(tmp_path, monkeypa
     monkeypatch.setenv("TINKILI_DB", str(tmp_path / "stock.sqlite3"))
     monkeypatch.setenv("SARVAM_API_KEY", "test-only")
     monkeypatch.setattr(
-        language.httpx, "post", lambda *a, **k: pytest.fail("Unexpected provider call")
+        sarvam.httpx, "post", lambda *a, **k: pytest.fail("Unexpected provider call")
     )
     with TestClient(main.app) as client:
         assert client.get("/api/shop").status_code == 200
