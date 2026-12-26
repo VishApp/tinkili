@@ -12,7 +12,10 @@ assert(['localhost', '127.0.0.1'].includes(new URL(base).hostname))
 const path = resolve(fixture)
 const browser = await chromium.launch({
   channel: existsSync(chromium.executablePath()) ? undefined : 'chrome',
-  args: ['--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + path + '%noloop'],
+  args: [
+    '--use-fake-device-for-media-stream',
+    '--use-file-for-fake-audio-capture=' + path + '%noloop',
+  ],
 })
 try {
   const ctx = await browser.newContext({ viewport: { width: 360, height: 740 } })
@@ -20,6 +23,7 @@ try {
   const page = await ctx.newPage()
   const data = async () => page.evaluate(async () => (await fetch('/api/shop')).json())
   await page.goto(base)
+  await page.getByRole('button', { name: 'Open counter', exact: true }).click()
   const button = (name) => page.getByRole('button', { name, exact: true })
   await button('Tap to speak').waitFor()
   const before = await data()
