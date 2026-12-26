@@ -1,7 +1,7 @@
 """Render stock answers from the same shop snapshot without a translation request."""
 
 from app.assistant.lexicon import LABELS
-from app.reports import analysis_reports
+from app.reports import analysis_reports, item_sales
 from app.shop.domain import available, day_after, forecast, product, rs
 
 _UNITS = {
@@ -58,6 +58,27 @@ def _stock(packs, day, ml, out):
     if not lines:
         lines = ["എല്ലാ സാധനങ്ങളും സ്റ്റോക്കിലുണ്ട്." if ml else "सभी सामान स्टॉक में हैं।"]
     return title, lines[:40]
+
+
+def _stock_readout(title, packs, day, code):
+    ml = code == "ml"
+    lines = [title]
+    stocked = 0
+    for pack in packs:
+        qty = available(pack, day)
+        stocked += qty > 0
+        if code == "en":
+            lines.append(f"{pack['name']}, {item_sales._amount(pack['unit'], qty)}")
+        else:
+            lines.append(f"{_name(pack['name'], ml)}, {format_amount(qty, pack['unit'], ml)}")
+    text = ". ".join(lines) + "."
+    if len(text) <= 320:
+        return text
+    if code == "en":
+        return f"{stocked} of {len(packs)} products in stock. Ask about an item for its quantity."
+    if ml:
+        return f"{len(packs)} ഇനങ്ങളിൽ {stocked} എണ്ണം സ്റ്റോക്കിലുണ്ട്. അളവ് അറിയാൻ സാധനത്തിന്റെ പേര് പറയൂ."
+    return f"{len(packs)} में से {stocked} सामान स्टॉक में हैं। मात्रा जानने के लिए सामान का नाम बताएं।"
 
 
 def _inventory(rows, span, ml):
@@ -244,12 +265,15 @@ def _units(plan, shop, action, day, ml):
 def localize(plan, lang, shop, action, day):
     code = lang.lower().replace("_", "-").split("-")[0]
     topic = action.get("topic")
-    if (
-        code not in {"ml", "hi", "hinglish"}
-        or plan.get("kind") != "answer"
-        or "original" in plan
-        or topic not in {"stock", "out", "inventory", "restock", "units", "units_total"}
-    ):
+    if plan.get("kind") != "answer" or "original" in plan:
+        return plan
+    full_stock = topic == "stock" and not action.get("item") and len(shop["products"]) > 2
+    if full_stock and code == "en":
+        readout = _stock_readout(plan["title"], shop["products"].values(), day, code)
+        return {**plan, "readout": readout}
+    if code not in {"ml", "hi", "hinglish"} or topic not in {
+        "stock", "out", "inventory", "restock", "units", "units_total"
+    }:
         return plan
     ml = code == "ml"
     span = action.get(
@@ -274,6 +298,9 @@ def localize(plan, lang, shop, action, day):
             title, lines = _stock(packs, day, ml, topic == "out")
     original = "\n".join([plan["title"], *plan["lines"]])
     result = {**plan, "title": title, "lines": lines, "original": original}
+    if full_stock:
+        result["readout"] = _stock_readout(title, shop["products"].values(), day, code)
+        return result
     # Long brand names can exceed the speech ticket limit even with just two rows.
     if len(". ".join([title, *lines[:2]])) > 310:
         summary = lines[0]
