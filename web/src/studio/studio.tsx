@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Bird, Icon } from '../shared/Art'
+import { ApiHealth, ProviderDetails, type Call, type RequestRow } from './ApiHealth'
 import { Rules, type RuleList } from './Rules'
 import './studio.css'
 import { Usage, type UsageData, type UsageView } from './Usage'
@@ -56,6 +57,8 @@ type EventRow = {
   status: number
   estimatedPaise: number
   calls: number
+  providers?: Call[]
+  endpoint?: string
 }
 type Filter = 'all' | 'issues' | Outcome
 type Scope = { shop: string; filter: Filter }
@@ -121,7 +124,7 @@ const labels = {
   resolved: 'Issue resolved',
 }
 
-function useData<T>(key: string | null, load: (signal: AbortSignal) => Promise<T>) {
+function useData<T>(key: string | null, load: (signal: AbortSignal) => Promise<T>, poll = false) {
   const [state, set] = useState<{ key: string | null; data?: T; error?: string; at?: string }>({
     key,
   })
@@ -132,16 +135,32 @@ function useData<T>(key: string | null, load: (signal: AbortSignal) => Promise<T
     }
     const controller = new AbortController()
     const signal = controller.signal
-    load(signal).then(
-      (data) => {
+    let busy = false
+    async function refresh() {
+      if (signal.aborted || busy) return
+      busy = true
+      try {
+        const data = await load(signal)
         if (!signal.aborted) set({ key, data, at: new Date().toISOString() })
-      },
-      (err) => {
+      } catch (err) {
         if (!signal.aborted) set({ key, error: failure(err) })
-      },
-    )
-    return () => controller.abort()
-  }, [key])
+      } finally {
+        busy = false
+      }
+    }
+    void refresh()
+    const pollVisible = () => {
+      if (!document.hidden && !document.querySelector('dialog[open], .reset-confirm'))
+        void refresh()
+    }
+    const timer = poll ? window.setInterval(pollVisible, 30000) : undefined
+    if (poll) document.addEventListener('visibilitychange', pollVisible)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', pollVisible)
+    }
+  }, [key, poll])
   return state.key === key ? state : { key }
 }
 
@@ -459,7 +478,20 @@ function Activity({
                 <dd>
                   <code>{e.id}</code>
                 </dd>
+                {e.endpoint && (
+                  <dd>
+                    <code>{e.endpoint}</code>
+                  </dd>
+                )}
               </div>
+              {e.providers?.length ? (
+                <div className="event-id">
+                  <dt>Provider measurements</dt>
+                  <dd>
+                    <ProviderDetails calls={e.providers} />
+                  </dd>
+                </div>
+              ) : null}
             </dl>
           </details>
         )
@@ -489,6 +521,66 @@ function ShopRules({ id }: { id: string }) {
       save={(change) => api('rules', undefined, { shop: id, ...change })}
       time={timestamp}
     />
+  )
+}
+
+type LearningSummary = {
+  skus: number
+  relatedPairs: number
+  activeExamples: { receive: number; sale: number; buy: number }
+}
+
+function ShopLearning({ id }: { id: string }) {
+  const [version, refresh] = useState(0)
+  const { data, error } = useData<LearningSummary>(id + '|' + version, (signal) =>
+    api('learning?shop=' + encodeURIComponent(id), signal),
+  )
+  return (
+    <section aria-label="Product graph and learning" className="shop-learning">
+      <div className="rules-heading">
+        <h3>Product graph &amp; learning</h3>
+        <button
+          className="text"
+          onClick={() => refresh((v) => v + 1)}
+          aria-label="Refresh learning"
+        >
+          <Icon name="history" size={15} /> Refresh
+        </button>
+      </div>
+      {data ? (
+        <>
+          <dl className="learning-grid">
+            <div>
+              <dt>Product SKUs</dt>
+              <dd>{data.skus}</dd>
+            </div>
+            <div>
+              <dt>Related pairs</dt>
+              <dd>{data.relatedPairs}</dd>
+            </div>
+          </dl>
+          <small>Pairs come from products bought together in retained, completed pickups.</small>
+          <h4>Active examples by intent</h4>
+          <dl className="learning-grid examples">
+            <div>
+              <dt>Stock received</dt>
+              <dd>{data.activeExamples.receive}</dd>
+            </div>
+            <div>
+              <dt>Sales</dt>
+              <dd>{data.activeExamples.sale}</dd>
+            </div>
+            <div>
+              <dt>Buying list</dt>
+              <dd>{data.activeExamples.buy}</dd>
+            </div>
+          </dl>
+          <small>Only unexpired examples from confirmed actions in this shop count.</small>
+        </>
+      ) : (
+        <Notice error={!!error}>{error || 'Loading learning data…'}</Notice>
+      )}
+    </section>
   )
 }
 
@@ -628,6 +720,7 @@ function Detail({
               ) : (
                 <Notice error={!!events.error}>{events.error || 'Loading activity…'}</Notice>
               )}
+              <ShopLearning id={shop.id} />
               <ShopRules id={shop.id} />
               <h3>Audit history</h3>
               {shop.audit.length ? (
@@ -688,21 +781,33 @@ const sampleLabel = (n: number) =>
   (n >= 200 ? 'Latest 200 events' : n + (n === 1 ? ' event' : ' events')) + ' · Past 24 hours'
 
 function Studio() {
-  const [view, setView] = useState<UsageView | null>(null)
+  const [view, setView] = useState<UsageView | 'requests' | null>(null)
   const [days, setDays] = useState(1)
   const [scope, select] = useState<Scope | null>(null)
   const [selected, open] = useState<Shop | null>(null)
   const [revision, reload] = useState(0)
   const [feedback, note] = useState('')
-  const shops = useData(String(revision), directory)
+  const health = view === 'requests'
+  const shops = useData(health ? null : String(revision), directory, true)
   const shop = scope?.shop || ''
-  const events = useData(view ? null : shop + '|' + revision, (signal) => eventLog(shop, signal))
-  const usage = useData<UsageData>(view ? days + '|' + revision : null, (signal) =>
-    api('usage?days=' + days, signal),
+  const events = useData(
+    view ? null : shop + '|' + revision,
+    (signal) => eventLog(shop, signal),
+    true,
+  )
+  const usage = useData<UsageData>(
+    view && !health ? days + '|' + revision : null,
+    (signal) => api('usage?days=' + days, signal),
+    true,
+  )
+  const requests = useData<{ requests: RequestRow[] }>(
+    health ? String(revision) : null,
+    (signal) => api('requests', signal),
+    true,
   )
   const rows = shops.data ?? []
-  const current = view ? usage : events
-  const loaded = shops.data && current.data
+  const current = health ? requests : view ? usage : events
+  const loaded = (health || shops.data) && current.data
   const activity = (filter: Filter, id = shop) => {
     setView(null)
     select({ shop: id, filter })
@@ -733,6 +838,10 @@ function Studio() {
               <Icon name="chart" size={19} />
               Agent activity
             </button>
+            <button aria-pressed={health} onClick={() => setView('requests')}>
+              <Icon name="list" size={19} />
+              API health
+            </button>
             <button aria-pressed={view === 'usage'} onClick={() => setView('usage')}>
               <Icon name="receipt" size={19} />
               Cost &amp; usage
@@ -755,12 +864,31 @@ function Studio() {
           </button>
         </div>
       </header>
-      {view ? (
+      {view === 'requests' ? (
+        <main className="frame">
+          <div className="banner">
+            <div>
+              <h1>API health</h1>
+              <p>Expand an endpoint to inspect request outcomes and provider timings.</p>
+            </div>
+            {requests.at && (
+              <small>Updated {timestamp(requests.at, true)} IST · Refreshes every 30 s</small>
+            )}
+          </div>
+          {requests.data ? (
+            <ApiHealth rows={requests.data.requests} time={timestamp} />
+          ) : (
+            <Notice error={!!requests.error}>{requests.error || 'Loading requests…'}</Notice>
+          )}
+        </main>
+      ) : view ? (
         <main className="frame">
           <div className="banner usage-banner">
             <div>
               <h1>{view === 'usage' ? 'Cost & usage' : 'Users'}</h1>
-              {usage.data && <small>Updated {timestamp(usage.data.asOf, true)} IST</small>}
+              {usage.data && (
+                <small>Updated {timestamp(usage.data.asOf, true)} IST · Refreshes every 30 s</small>
+              )}
             </div>
             <div className="segmented" role="group" aria-label="Reporting period">
               {[1, 7, 30].map((n) => (
@@ -800,7 +928,9 @@ function Studio() {
                   : 'Manage access and review agent performance.'}
               </p>
             </div>
-            {updated && <small>Updated {timestamp(updated, true)} IST</small>}
+            {updated && (
+              <small>Updated {timestamp(updated, true)} IST · Refreshes every 30 s</small>
+            )}
           </div>
           {feedback && <Notice>{feedback}</Notice>}
           {events.data ? (
