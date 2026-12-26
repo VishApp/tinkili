@@ -305,3 +305,87 @@ def test_receipt_display_and_voice_use_their_own_language_without_translation(cl
     assert name in result["title"]
     assert "₹450 → ₹525" in result["lines"][-1]
     assert "Ravi" not in result["speech"]["text"] and "₹" not in result["speech"]["text"]
+
+
+@pytest.mark.parametrize("pending", [False, True])
+@pytest.mark.parametrize(
+    ("text", "item"),
+    [
+        ("A new stock has came, so you just list me the current stock.", None),
+        ("A new stock has came, so you just list me the current stock?", None),
+        ("We received new stock, please list the current stock.", None),
+        ("I got new stock, list all items.", None),
+        ("I received 5 milk. Could you show me the current stock?", None),
+        ("We received 5 packets of milk. Can you list the current stock for bread?", "bread"),
+        ("A fresh delivery arrived. How much milk do we have now?", "milk"),
+        ("We received 5 milk, tell me how much bread is left?", "bread"),
+        ("Current stock", None),
+    ],
+)
+def test_inventory_report_after_delivery_description(client, text, item, pending):
+    before = shop(client)
+    receipt = ask(client, "Received 5 milk")["receipt"] if pending else None
+    report = ask(client, text, draft=BILL, receipt=receipt)
+    assert report["kind"] == "answer" and report["route"] == "local"
+    assert "token" not in report and "action" not in report
+    assert report["context"]["kind"] == "stock" and report["context"].get("item") == item
+    lines = report["lines"]
+    assert len(lines) == (1 if item else len(before["products"]))
+    if item != "bread":
+        assert any("Milk · 9 available" in line for line in lines)
+    if item != "milk":
+        assert any("Bread · 6 available" in line for line in lines)
+    assert shop(client) == before
+    if receipt:
+        correction = ask(client, "7 milk", receipt=receipt, context=report["context"], draft=BILL)
+        assert correction["action"] == {"type": "receive", "qty": 7, "item": "milk"}
+        assert "9 → 16" in correction["lines"][0]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Did we receive 5 milk packets? Show the current stock.",
+        "We received milk. Can you show the stock of oat milk?",
+        "We received milk. Please list the stock of salt.",
+        "If we received milk, show me the current stock.",
+        "We received 5 milk, paid ₹100. Please list stock.",
+        "We received 5 milk, add it to stock and show current stock.",
+    ],
+)
+def test_inventory_request_does_not_guess_or_silently_apply_changes(client, text):
+    before = shop(client)
+    plan = ask(client, text)
+    assert plan["kind"] == "clarify" and "token" not in plan
+    assert shop(client) == before
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Cancel the delivery",
+        "Cancel this delivery.",
+        "Please discard the receipt",
+        "Don’t add this",
+        "Do not save it",
+        "Please don't add it to stock",
+        "No, thanks",
+    ],
+)
+def test_explicit_delivery_cancellation_revokes_pending_confirmation(client, text):
+    first = ask(client, "Received 5 milk")
+    result = ask(client, text, receipt=first["receipt"])
+    assert result.get("cancelled") and "token" not in result
+    confirm(client, first, 409)
+    assert shop(client)["revision"] == 0
+
+
+@pytest.mark.parametrize(
+    "text", ["Cancel the delivery?", "How much milk is left if I cancel this delivery?"]
+)
+def test_cancellation_questions_do_not_discard_receipts(client, text):
+    first = ask(client, "Received 5 milk")
+    result = ask(client, text, receipt=first["receipt"])
+    assert not result.get("cancelled") and "token" not in result
+    corrected = ask(client, "Actually 7 packets", receipt=first["receipt"])
+    assert corrected["action"]["qty"] == 7
