@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from app.assistant import questions, sarvam
 from app.assistant.lexicon import LABELS, TOPICS
-from app.assistant.words import remove_label
+from app.assistant.words import _attached, remove_label
 from app.orders import questions as order_questions
 from app.platform import activity
 from app.reports.item_sales import sold_query
@@ -50,11 +50,18 @@ def normalize(text: str) -> str:
         "credit",
         text,
     )
-    text = _NUMBER_WORD.sub(
-        lambda m: "do" if m[0] == "do" and re.match(
+
+    def number(m):
+        if ((m.start() and _attached(text[m.start() - 1]))
+                or (m.end() < len(text) and _attached(text[m.end()]))):
+            return m[0]
+        if m[0] == "do" and re.match(
             r" (?:i|we|you|they|not|these|those|the|any|people|customers)\b", text[m.end():]
-        ) else _WORDS[m[0]], text
-    )
+        ):
+            return m[0]
+        return _WORDS[m[0]]
+
+    text = _NUMBER_WORD.sub(number, text)
     text = re.sub(
         r"\b(" + "|".join(_TENS) + r")(?:[- ]([1-9])\b)?\b",
         lambda m: str((_TENS.index(m[1]) + 2) * 10 + int(m[2] or 0)),
@@ -120,7 +127,7 @@ _SYNONYMS = {
         "paal",
         "paalinte",
     ],
-    "bread": ["ब्रेड", "ബ്രെഡ്", "ബ്രെഡിന്റെ", "ബ്രെഡും", "ബ്രഡും", "ബ്രഡ്", "ബ്രഡിന്റെ"],
+    "bread": ["breads", "ब्रेड", "ബ്രെഡ്", "ബ്രെഡിന്റെ", "ബ്രെഡും", "ബ്രഡും", "ബ്രഡ്", "ബ്രഡിന്റെ"],
     "eggs": ["egg", "anda", "ande", "अंडे", "മുട്ട", "മുട്ടയുടെ"],
     "rice": ["chawal", "चावल", "അരി"],
     "tea": ["chai", "चाय", "ചായ"],
@@ -818,12 +825,27 @@ def _validate(action: dict, cat: Catalog, text: str) -> dict:
     ):
         raise _Unclear("Who should the credit go to?")
     wording = normalize(text)
+    if kind == "receive":
+        product = next(p for p in cat.products if p["id"] == action["item"])
+        shelves = re.findall(r"(?<!\w)[a-z]-?\d+(?!\w)", wording)
+        if shelves and shelves != [(product.get("shelf") or "").lower().replace(" ", "")]:
+            raise _Unclear("Check the delivery shelf in Stock.")
+        wording = re.sub(r"(?<!\w)[a-z]-?\d+(?!\w)", "", wording)
+        if not re.search(rf"(?<![\w.]){action['qty']}(?![\w.])", wording):
+            raise _Unclear("How many units arrived?")
+        remaining = wording
+        for name in sorted(cat.names, key=len, reverse=True):
+            remaining, count = remove_label(remaining, name)
+            if count and cat.item(name) != action["item"]:
+                raise _Unclear("Check the product and pack for this delivery.")
     numbers = Counter(Decimal(n) for n in sarvam.numbers(re.sub(_SIZE, "", wording)))
     values = [v for k, v in action.items() if k in _MONEY_FIELDS or k == "qty"]
     values.extend(line["qty"] for line in action.get("items", []))
     extracted = Counter(Decimal(str(v)) for v in values if v)
     if numbers and extracted - numbers:
         raise _Unclear("Please check the numbers and enter quantities and amounts as digits.")
+    if kind == "receive" and not {"expiry", "due"}.intersection(action) and numbers - extracted:
+        raise _Unclear("Check the delivery quantity and amounts.")
     if kind in {"payment", "sale", "change"}:
         if "due" not in action and numbers - extracted:
             raise _Unclear("I could not match every number. Check the quantities and payment.")
@@ -995,6 +1017,7 @@ def interpret(
     charge: sarvam.Charge,
     *,
     report_resolver=None,
+    operation_resolver=None,
     force_report=False,
 ) -> dict:
     code = sarvam.language_code(lang)
@@ -1028,6 +1051,10 @@ def interpret(
             return resolve()
         if not key:
             raise _Unclear(_CLARIFY)
+        if operation_resolver and not read_only:
+            proposed = operation_resolver()
+            if proposed is not None:
+                return proposed
         if code.split("-")[0] not in sarvam.DIRECT:
             text = sarvam.translate(text, code, "en", key, charge)
             read_only = read_only or is_question(text)
