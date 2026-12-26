@@ -28,6 +28,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.setenv("TINKILI_MODE", "local")
     monkeypatch.setenv("TINKILI_DB", str(tmp_path / "language.sqlite"))
+    # This fixture exercises the local parser or its legacy provider contract.
+    monkeypatch.setenv("TINKILI_INTERPRETER", "offline")
     monkeypatch.setenv("SARVAM_API_KEY", KEY)
     monkeypatch.setattr(main, "now", lambda: DAY)
     monkeypatch.setattr(sarvam.httpx, "post", lambda *a, **kw: pytest.fail("Unexpected provider"))
