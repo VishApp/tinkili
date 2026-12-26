@@ -157,3 +157,22 @@ def test_long_brand_names_keep_complete_records_and_a_short_local_summary():
     assert len(result["stockRows"]) == 7
     assert shop["products"]["milk"]["name"] in result["lines"][1]
     assert len(localized(shop, "hi", "stock")["readout"]) < 320
+
+
+@pytest.mark.parametrize("lang", ["en-IN", "ml", "hi", "hinglish"])
+def test_stock_audio_includes_last_product_and_excludes_reserved_stock(lang):
+    shop = domain.start(True, DAY)
+    shop["products"]["milk"]["reserved"] = 2
+    spec = dict(type="query", topic="stock")
+    user = SimpleNamespace(role="owner", uid="test", shop_id="shop")
+    raw = report_for(shop, spec, DAY, "en")
+    plan = stock_language.localize(raw, lang, shop, spec, DAY)
+    text = spoken.offer(plan, lang, user, "test")["speech"]["text"]
+    assert "7 " in text and "Biscuits, 25" in text and "₹" not in text
+    assert len(plan["lines"]) == 7
+    for pack in shop["products"].values():
+        pack["name"] += " Premium Local Family Size Value Pack" * 2
+    raw = report_for(shop, spec, DAY, "en")
+    plan = stock_language.localize(raw, lang, shop, spec, DAY)
+    summary = spoken.offer(plan, lang, user, "test")["speech"]["text"]
+    assert len(summary) < 320 and "7" in summary and "Premium" not in summary
