@@ -45,7 +45,7 @@ FIELDS = {
     "buy": "item qty",
     "undo": "",
     "reset": "",
-    "query": "topic period item customer supplier view scope",
+    "query": "topic period item customer supplier view scope horizon",
     "clarify": "message",
 }
 
@@ -391,10 +391,15 @@ def receive(s, a, day):
         lines.append("Expiry · " + expiry)
     if p["cost"] is not None:
         value = p["cost"] * n
-        paid = money(a["paid"], True) if "paid" in a else value
-        check(paid <= value, "Payment exceeds this delivery.")
-        lines.append(f"{rs(p['cost'])} each · {rs(value)} total · {rs(paid)} paid")
-        if paid < value:
+        paid = money(a["paid"], True) if "paid" in a else None
+        if paid is None:
+            check(not a.get("supplier") and not a.get("due"), "How much did you pay the supplier?")
+            payment = "Payment not recorded"
+        else:
+            check(paid <= value, "Payment exceeds this delivery.")
+            payment = f"{rs(paid)} paid"
+        lines.append(f"{rs(p['cost'])} each · {rs(value)} total · {payment}")
+        if paid is not None and paid < value:
             check(a.get("supplier"), "Add a supplier for the unpaid amount.")
             acc = account(s, "supplier", a["supplier"], True)
             lines.append(add_debt(acc, day_value(a.get("due"), day), value - paid))
