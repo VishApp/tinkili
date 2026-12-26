@@ -13,6 +13,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+READ_ONLY = {
+    "/api/studio/shops",
+    "/api/studio/activity",
+    "/api/studio/usage",
+    "/api/studio/learning",
+    "/api/studio/requests",
+}
+WRITABLE = {"/api/studio/status", "/api/studio/rules", "/api/studio/usage/reset"}
+
 
 def run(*args):
     return subprocess.check_output(["gcloud", *args], text=True).strip()
@@ -79,8 +88,7 @@ def serve(flags):
                 return self.send_error(403)
             if self.headers.get("Sec-Fetch-Site", "none") not in {"same-origin", "none"}:
                 return self.send_error(403)
-            writable = {"/api/studio/status", "/api/studio/rules", "/api/studio/usage/reset"}
-            api = path in writable or path in {"/api/studio/shops", "/api/studio/activity", "/api/studio/usage"}
+            api = path in WRITABLE or path in READ_ONLY
             if api:
                 if self.headers.get("X-Tinkili-Studio") != "1":
                     return self.send_error(403)
@@ -91,7 +99,7 @@ def serve(flags):
             body = None
             if self.command == "POST":
                 length = self.headers.get("Content-Length", "")
-                if path not in writable or self.headers.get("Content-Type") != "application/json":
+                if path not in WRITABLE or self.headers.get("Content-Type") != "application/json":
                     return self.send_error(403)
                 if not length.isdecimal() or len(length) > 4 or not 0 < int(length) <= 1024:
                     return self.send_error(413)
