@@ -26,7 +26,7 @@ export function ShopperVoice({
   onComparison?: (response: Comparison) => void
   list?: OrderControl['list']
   busy?: boolean
-  add?: (lines: Line[], existing: Line[]) => void
+  add?: (lines: Line[], existing: Line[], wording?: string) => void
   query: Search
   search: (query: Search) => void
   submit?: (query: Search) => void
@@ -89,7 +89,7 @@ export function ShopperVoice({
       } else if (list && listRequest(text)) {
         const data = await list(request.text, request.lang)
         if (seq !== generation.current) return
-        latestAdd.current?.(data.items, basket ?? [])
+        latestAdd.current?.(data.items, basket ?? [], data.wording)
         search({ text: '' })
       } else submit?.(request)
     } catch (e) {
