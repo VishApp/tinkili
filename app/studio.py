@@ -17,7 +17,8 @@ from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2 import id_token
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import activity, administration, learning, store, usage
+from app.assistant import learning
+from app.platform import activity, administration, store, usage
 
 DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
 
