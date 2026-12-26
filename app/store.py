@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 import secrets
 import sqlite3
@@ -18,7 +19,8 @@ from fastapi import HTTPException
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO_LIFETIME = timedelta(days=1)
 MAX_BYTES = 950 * 1024
-UID_CALLS, IP_CALLS, DAILY_PAISE = 20, 100, 10_000
+UID_CALLS, IP_CALLS = 100, 300
+UID_PAISE, IP_PAISE, DAILY_PAISE = 1_500, 5_000, 10_000
 SHOPS, LIMITS = "tinkili_shops", "tinkili_limits"
 
 
@@ -30,8 +32,28 @@ def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+class ShopSuspended(HTTPException):
+    def __init__(self):
+        super().__init__(403, "This shop is temporarily suspended.")
+
+
+def _changes(keys, fn, read, related, administrative):
+    rows = [read(key) for key in keys]
+    if not administrative and any(row and row.get("control", {}).get("suspended") for row in rows):
+        raise ShopSuspended()
+    docs, result = fn(rows)
+    changes = list(zip(keys, rows, docs, strict=True))
+    if related and rows != docs:
+        for key, update in related(rows[0], docs[0]).items():
+            old = read(key)
+            changes.append((key, old, update(old)))
+    return changes, result
+
+
 class Store:
-    def transact(self, shop_id: str, fn: Callable[[dict | None], tuple[dict, Any]]) -> Any:
+    def transact(
+        self, shop_id: str, fn: Callable[[dict | None], tuple[dict, Any]], *, related=None
+    ) -> Any:
         def change(rows):
             old = rows[0]
             state, result = fn(json.loads(old["content"]) if old else None)
@@ -40,40 +62,72 @@ class Store:
             payload = json.dumps(state, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
             if len(payload.encode()) > MAX_BYTES:
                 raise HTTPException(507, "This shop is full. No changes were saved.")
-            doc = {"content": payload}
+            doc = {**(old or {}), "content": payload}
             if shop_id.startswith("demo-"):
                 doc["expiresAt"] = old["expiresAt"] if old else _now() + DEMO_LIFETIME
             return [doc], result
 
-        return self._atomic(SHOPS, [shop_id], change)
+        return self._atomic(SHOPS, [shop_id], change, related=related)
+
+    def check_active(self, shop_id: str) -> None:
+        self._atomic(SHOPS, [shop_id], lambda rows: (rows, None))
+
+    def _shop_page(self, after, limit):
+        raise NotImplementedError
 
     def charge(self, uid: str, ip: str, paise: int) -> None:
         if type(paise) is not int or paise <= 0:
             raise ValueError("A positive estimate in whole paise is required.")
+        from .usage import CURRENT, account_id, baseline
+
+        meter = CURRENT.get()
         now = _now().astimezone(IST)
         day = now.date().isoformat()
-        keys = [
-            f"{day}-global",
-            f"{day}-user-{_digest(day + uid)}",
-            f"{day}-ip-{_digest(day + ip)}",
+        user, network = _digest(day + uid), _digest(day + ip)
+        limits = [
+            (f"{day}-global", paise, DAILY_PAISE, "service", None),
+            (f"{day}-user-{user}", 1, UID_CALLS, "account", "calls"),
+            (f"{day}-ip-{network}", 1, IP_CALLS, "network", None),
+            (f"{day}-userSpend-{user}", paise, UID_PAISE, "account", "paise"),
+            (f"{day}-ipSpend-{network}", paise, IP_PAISE, "network", None),
         ]
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
 
         def reserve(rows):
-            spend, user_calls, ip_calls = (row["content"] if row else 0 for row in rows)
-            values = (spend + paise, user_calls + 1, ip_calls + 1)
-            if any(n > cap for n, cap in zip(values, (DAILY_PAISE, UID_CALLS, IP_CALLS))):
-                raise HTTPException(
-                    429,
-                    "Daily AI limit reached. Try again after midnight India time.",
-                    headers={"Retry-After": str(max(1, int((midnight - now).total_seconds())))},
-                )
-            expiry = midnight + timedelta(days=6)
-            return [{"content": n, "expiresAt": expiry} for n in values], None
+            docs = []
+            usage = rows[1].get("usage") if rows[1] else None
+            restored = baseline(json.loads(usage) if usage else {})
+            for row, (_, amount, cap, scope, field) in zip(rows, limits, strict=True):
+                total = (row["content"] if row else 0) + amount
+                offset = restored[field] if field else 0
+                if total - offset > cap:
+                    target = {"account": "your account", "network": "this network", "service": "Tinkili"}
+                    raise HTTPException(
+                        429,
+                        f"This request exceeds today’s AI limit for {target[scope]}. "
+                        "You can still type simple requests or use the buttons. "
+                        "The limit resets at midnight IST."
+                        + (f" Account ID {account_id(uid)}." if scope == "account" else ""),
+                        headers={
+                            "Retry-After": str(math.ceil((midnight - now).total_seconds())),
+                            "X-Tinkili-Limit": scope,
+                        },
+                    )
+                # Retain only daily totals and per-account receipts for 30 IST dates.
+                ttl = 29 if len(docs) < 2 else 6
+                docs.append({"content": total, "expiresAt": midnight + timedelta(days=ttl)})
+            index = None
+            if meter:
+                docs[1]["usage"], index = meter.reserve(rows[1], uid, now, paise)
+            elif rows[1] and "usage" in rows[1]:
+                docs[1]["usage"] = rows[1]["usage"]
+            return docs, index
 
-        self._atomic(LIMITS, keys, reserve)
+        index = self._atomic(LIMITS, [key for key, *_ in limits], reserve)
+        if meter:
+            meter.reservation = self, limits[1][0], index
 
-    def _atomic(self, bucket, keys, fn):
+    def _atomic(self, bucket, keys, fn, *, related=None, administrative=False):
         raise NotImplementedError
 
 
@@ -86,10 +140,18 @@ class SQLiteStore(Store):
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS records (
                     bucket TEXT NOT NULL, key TEXT NOT NULL, content NOT NULL,
-                    expires REAL, PRIMARY KEY(bucket, key)
+                    expires REAL, control TEXT, usage TEXT, PRIMARY KEY(bucket, key)
                 );
                 CREATE INDEX IF NOT EXISTS record_expiry ON records(expires);
             """)
+
+            db.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(records)")}
+            if "control" not in columns:
+                db.execute("ALTER TABLE records ADD COLUMN control TEXT")
+            if "usage" not in columns:
+                db.execute("ALTER TABLE records ADD COLUMN usage TEXT")
+            db.commit()
 
     @contextmanager
     def _write(self):
@@ -109,30 +171,52 @@ class SQLiteStore(Store):
             token = secrets.token_urlsafe(32)
             uid = _digest(token)
             db.execute(
-                "INSERT INTO records VALUES ('sessions', ?, 1, ?)",
+                "INSERT INTO records (bucket, key, content, expires) VALUES ('sessions', ?, 1, ?)",
                 (uid, (_now() + DEMO_LIFETIME).timestamp()),
             )
             return uid, token
 
-    def _atomic(self, bucket, keys, fn):
+    @staticmethod
+    def _document(row):
+        if not row:
+            return None
+        doc = {"content": row[0]}
+        if row[1] is not None:
+            doc["expiresAt"] = datetime.fromtimestamp(row[1], UTC)
+        if row[2]:
+            doc["control"] = json.loads(row[2])
+        if row[3]:
+            doc["usage"] = row[3]
+        return doc
+
+    def _shop_page(self, after, limit):
+        with closing(sqlite3.connect(self.path, timeout=15)) as db:
+            rows = db.execute(
+                "SELECT key, content, expires, control, usage FROM records WHERE bucket=? "
+                "AND key>? AND key<'p' AND (expires IS NULL OR expires>?) ORDER BY key LIMIT ?",
+                (SHOPS, after, _now().timestamp(), limit),
+            )
+            return [(row[0], self._document(row[1:])) for row in rows]
+
+    def _atomic(self, bucket, keys, fn, *, related=None, administrative=False):
         with self._write() as db:
-            rows = []
-            for key in keys:
+
+            def read(key):
                 row = db.execute(
-                    "SELECT content, expires FROM records WHERE bucket=? AND key=?",
+                    "SELECT content, expires, control, usage FROM records WHERE bucket=? AND key=?",
                     (bucket, key),
                 ).fetchone()
-                doc = {"content": row[0]} if row else None
-                if row and row[1] is not None:
-                    doc["expiresAt"] = datetime.fromtimestamp(row[1], UTC)
-                rows.append(doc)
-            docs, result = fn(rows)
-            for key, old, doc in zip(keys, rows, docs, strict=True):
+                return self._document(row)
+
+            changes, result = _changes(keys, fn, read, related, administrative)
+            for key, old, doc in changes:
                 if old != doc:
                     expiry = doc["expiresAt"].timestamp() if "expiresAt" in doc else None
+                    control = json.dumps(doc["control"]) if "control" in doc else None
                     db.execute(
-                        "INSERT OR REPLACE INTO records VALUES (?, ?, ?, ?)",
-                        (bucket, key, doc["content"], expiry),
+                        "INSERT OR REPLACE INTO records (bucket, key, content, expires, control, usage) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (bucket, key, doc["content"], expiry, control, doc.get("usage")),
                     )
             return result
 
@@ -145,23 +229,37 @@ class FirestoreStore(Store):
     def __init__(self, db):
         self.db = db
 
-    def _atomic(self, bucket, keys, fn):
+    def _shop_page(self, after, limit):
+        collection = self.db.collection(SHOPS)
+        # The shop prefixes demo- and owner- sort before photo- in the same collection.
+        query = (
+            collection.order_by("__name__")
+            .start_after({"__name__": collection.document(after)})
+            .end_before({"__name__": collection.document("p")})
+            .limit(limit)
+        )
+        return [(doc.id, doc.to_dict()) for doc in query.stream()]
+
+    def _atomic(self, bucket, keys, fn, *, related=None, administrative=False):
         from google.cloud import firestore
 
-        refs = [self.db.collection(bucket).document(key) for key in keys]
+        collection = self.db.collection(bucket)
 
         @firestore.transactional
         def run(transaction):
-            rows = [ref.get(transaction=transaction).to_dict() for ref in refs]
             now = _now()
-            # Firestore TTL deletion is asynchronous. Enforce expiry on access.
-            for index, row in enumerate(rows):
+
+            def read(key):
+                row = collection.document(key).get(transaction=transaction).to_dict()
+                # Firestore TTL deletion is asynchronous. Enforce expiry on access.
                 if row and "expiresAt" in row and row["expiresAt"] <= now:
-                    rows[index] = None
-            docs, result = fn(rows)
-            for ref, old, doc in zip(refs, rows, docs, strict=True):
+                    return None
+                return row
+
+            changes, result = _changes(keys, fn, read, related, administrative)
+            for key, old, doc in changes:
                 if old != doc:
-                    transaction.set(ref, doc)
+                    transaction.set(collection.document(key), doc)
             return result
 
         from google.api_core.exceptions import Aborted, DeadlineExceeded, ServiceUnavailable
