@@ -12,7 +12,11 @@ import {
   sameName,
 } from '../src/customer/discovery.ts'
 
-const inventory = groceries.map(([id, name]) => ({ id, name }))
+const inventory = groceries.map(([id, name]) => ({
+  id,
+  name,
+  labels: localeOptions.map((locale) => shopText(locale.id)(name)),
+}))
 test('the names shown in each language search the same groceries', () => {
   for (const locale of localeOptions) {
     const t = shopText(locale.id)
@@ -20,7 +24,7 @@ test('the names shown in each language search the same groceries', () => {
     for (const item of inventory) {
       const query = t(item.name)
       assert(matches(inventory, query).includes(item), locale.id + ' ' + query)
-      assert(!listRequest(query), locale.id + ' ' + query)
+      assert(!listRequest(query, inventory), locale.id + ' ' + query)
     }
   }
   assert.deepEqual(
@@ -81,7 +85,7 @@ test('prices, history, dates, negations and edits never turn into additions', ()
 })
 
 test('specific product names and pack sizes beat shorter overlapping labels', () => {
-  const milk = { id: 'milk', name: 'Milk', unit: 'pack' }
+  const milk = { id: 'milk', name: 'Milk', unit: 'pack', labels: ['പാൽ', 'दूध'] }
   const small = { id: 'small', name: 'Milk 500ml', unit: 'pack' }
   const big = { id: 'big', name: 'Milk 1L', unit: 'pack' }
   assert.deepEqual(matches([milk], 'do you have milk buns?'), [])
@@ -141,4 +145,20 @@ test('store and price questions never become a shopping list', () => {
     assert(!listRequest(q), q)
   for (const q of ['2 milk and 1 bread', '1 dozen bananas', 'एक ब्रेड', 'ഒരു പാൽ', '2 kg tomatoes'])
     assert(listRequest(q), q)
+})
+
+test('catalogue labels follow each listing without applying aliases from a different shop', () => {
+  const a = { id: 'same', name: 'Hillside Plum', unit: 'piece', labels: ['Nilgiri stonefruit'] }
+  const b = { id: 'same', name: 'Hillside Pear', unit: 'piece' }
+  const c = { id: 'custom', name: 'Hillside Plum Spread', unit: 'jar' }
+  assert.deepEqual(matches([a, b], 'Do you have Nilgiri stonefruit?'), [a])
+  assert.deepEqual(matches([b], 'Nilgiri stonefruit'), [])
+  assert.deepEqual(matches([a, b, c], 'Hillside Plum Spread'), [c])
+  assert.deepEqual(matches([a], 'Hillside Plum Spread'), [])
+  assert.equal(requestedCount('How much for 4 Nilgiri stonefruit?', a), 4)
+  const numbered = { id: 'custom2', name: 'Visiting Card 100 Pro', unit: 'box' }
+  assert.equal(listRequest(numbered.name, [numbered]), false)
+  assert.equal(listRequest('2 ' + numbered.name, [numbered]), true)
+  assert.equal(listRequest('I need 2 jars from A New Storefront'), false)
+  assert(sameName('A New Storefront', 'Show me A New Storefront'))
 })
