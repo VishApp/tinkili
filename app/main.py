@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.assistant import (
     language,
     learning,
+    patterns,
     product_guide,
     receipt_text,
     receiving,
@@ -331,7 +332,7 @@ def current_receipt(s, user, b, day):
     return {**row["action"], "full": True} if row.get("full") else row["action"]
 
 
-def issue_plan(user, b, day, action, response, *, full=False):
+def issue_plan(user, b, day, action, response, *, full=False, candidate=None):
     receipt = secrets.token_urlsafe(24) if action and action["type"] == "receive" else None
 
     def stage(state):
@@ -343,6 +344,8 @@ def issue_plan(user, b, day, action, response, *, full=False):
             return state, response
         row = dict(token=response.get("token"), action=action, day=day,
                    revision=b.revision, expires=int(time.time()) + 600)
+        if candidate:
+            row["phrase"] = candidate
         if receipt:
             row["receipt"] = receipt
             row["full"] = full
@@ -382,8 +385,13 @@ def plan(b: Plan, user: Merchant):
             public = view(s, day)
             normalized = routing.normalize(b.text)
             previous = current_receipt(s, user, b, day)
-            command = None if b.reconsider else routing.command(b, public, day, previous)
-            activity.route("local")
+            interpreter = routing.CounterInterpreter(
+                b, public["products"], s, user, key, charging(user)
+            )
+            command = None if b.reconsider else routing.command(
+                b, public, day, previous, interpreter.resolve
+            )
+            activity.route(interpreter.route or "local")
             if command and command["type"] == "discard_receipt":
                 activity.intent("receive")
                 response = dict(kind="answer", cancelled=True, title="Delivery cancelled",
@@ -412,10 +420,10 @@ def plan(b: Plan, user: Merchant):
                 activity.route("local")
                 return translate_plan(guided, b.lang, user, b.replyLang, guide_for)
             if command or order or guided:
-                action, route = command or order or guided, "local"
+                action, route = command or order or guided, interpreter.route or "local"
             else:
                 action, route = routing.select(
-                    b, normalized, public, app.state.db, user.shop_id, key, charging(user)
+                    b, normalized, public, app.state.db, user.shop_id, interpreter
                 )
             if changed and action.get("type") != "query":
                 stale()
@@ -484,7 +492,12 @@ def plan(b: Plan, user: Merchant):
     else:
         review = translate_plan(review, b.lang, user, b.replyLang)
 
-    return issue_plan(user, b, day, a, review, full=full)
+    candidate = None
+    if b.text and interpreter.route:
+        review["route"] = interpreter.route
+        activity.route(interpreter.route)
+        candidate = interpreter.candidate
+    return issue_plan(user, b, day, a, review, full=full, candidate=candidate)
 
 
 @app.post("/api/discard")
@@ -525,6 +538,9 @@ def confirm(b: Confirm, user: Merchant):
             title, lines = execute(s, row["action"], day, user.demo)
         except RuleError:
             stale()
+        if phrase := row.get("phrase"):
+            patterns.save(s, phrase, row["action"]["type"], time.time())
+            s["undo"]["phrases"] = {phrase: None}
         s["history"].append(
             dict(
                 time=current.isoformat(timespec="seconds"),
