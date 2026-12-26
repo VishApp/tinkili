@@ -18,7 +18,7 @@ export function ShopperVoice({
   query,
   search,
   submit,
-  initial,
+  basket,
   onComparison,
   dock,
 }: {
@@ -26,11 +26,11 @@ export function ShopperVoice({
   onComparison?: (response: Comparison) => void
   list?: OrderControl['list']
   busy?: boolean
-  add?: (lines: Line[]) => void
+  add?: (lines: Line[], existing: Line[]) => void
   query: Search
   search: (query: Search) => void
   submit?: (query: Search) => void
-  initial?: Search
+  basket?: Line[]
 }) {
   const { t, locale } = useWords()
   const { speech } = useSettings()
@@ -38,14 +38,17 @@ export function ShopperVoice({
   const [phase, set] = useState<'idle' | 'opening' | 'listening' | 'working'>('idle')
   const stop = useRef<ReturnType<typeof capture> | undefined>(undefined)
   const generation = useRef(0)
+  const submitted = useRef<string | undefined>(undefined)
   const field = useRef<HTMLTextAreaElement>(null)
   const latestAdd = useRef(add)
   latestAdd.current = add
   useEffect(() => {
+    if (submitted.current !== undefined && submitted.current !== query.text) cancel()
     if (!query.text && !busy) notify('')
   }, [query.text, busy])
   function cancel() {
     generation.current++
+    submitted.current = undefined
     stop.current?.()
     stop.current = undefined
     set('idle')
@@ -55,7 +58,6 @@ export function ShopperVoice({
       if (document.hidden) cancel()
     }
     document.addEventListener('visibilitychange', hide)
-    if (initial && list && listRequest(initial.text)) void process(initial, ++generation.current)
     return () => {
       document.removeEventListener('visibilitychange', hide)
       generation.current++
@@ -76,6 +78,7 @@ export function ShopperVoice({
       const { text, lang } = input instanceof Blob ? await hear(input, speech) : input
       if (seq !== generation.current) return
       const request = { text: text.trim(), lang: lang || locale.id + '-IN' }
+      submitted.current = request.text
       search(request)
       const shopping = onComparison && comparisonText(text)
       if (onComparison && shopping) {
@@ -86,16 +89,19 @@ export function ShopperVoice({
       } else if (list && listRequest(text)) {
         const data = await list(request.text, request.lang)
         if (seq !== generation.current) return
-        latestAdd.current?.(data.items)
+        latestAdd.current?.(data.items, basket ?? [])
         search({ text: '' })
       } else submit?.(request)
     } catch (e) {
       if (seq !== generation.current) return
-      if (comparison && e instanceof CounterError && e.aiLimited)
+      if (comparison && e instanceof CounterError && (e.aiLimited || e.status === 422))
         search({ ...comparison, manual: true })
       notify(message(e))
     } finally {
-      if (seq === generation.current) set('idle')
+      if (seq === generation.current) {
+        submitted.current = undefined
+        set('idle')
+      }
     }
   }
   function start() {
