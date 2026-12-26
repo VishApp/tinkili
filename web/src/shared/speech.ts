@@ -123,7 +123,16 @@ export function capture(
       stream.getTracks().forEach((t) => t.stop())
       return
     }
+    const track = stream.getAudioTracks()[0]
+    function interrupted() {
+      if (closed) return
+      stop()
+      onError(new Error('Microphone disconnected. Nothing was sent. Try again or type.'))
+    }
+    if (!track || track.readyState === 'ended') return interrupted()
+    track.onended = interrupted
     await resume
+    if (closed) return
     await context.audioWorklet.addModule('/capture.js')
     if (closed) return
     clip = new Utterance(context.sampleRate)
@@ -132,7 +141,6 @@ export function capture(
       if (closed || !clip) return
       if (clip.append(data)) stop(true)
     }
-    stream.getAudioTracks()[0].onended = () => stop(true)
     context.createMediaStreamSource(stream).connect(recorder).connect(context.destination)
     endTimer = window.setTimeout(() => stop(true), maxSeconds * 1000)
     onStart()
