@@ -66,10 +66,55 @@ class CounterInterpreter:
         return binding.action(intent)
 
 
+_REPORT_START = re.compile(
+    r"\b(?:(?:can|could|will|would) (?:you|we|i) (?:please )?)?"
+    r"(?P<question>list|show|see|tell|give|check|what|which|how many|how much)\b"
+)
+_OTHER_OPERATION = re.compile(
+    r"[@₹]|\b(?:add|put|enter|log|include|record|save|set|change|edit|correct|update|"
+    r"remove|cancel|discard|undo|buy|purchase|sell|sold|sale|orders?|bills?|"
+    r"pay|paid|payment|cost|price|cash|upi|credit|due|balance|supplier|expiry|expires)\b"
+)
+
+
+def _stock_report(raw, public, previous):
+    # A description of a delivery can precede a question about the saved inventory.
+    ask = _REPORT_START.search(raw)
+    if ask:
+        intro = raw[: ask.start()]
+        if not previous and not receiving._DELIVERY.search(intro):
+            return None
+        if receiving._UNCONFIRMED.search(intro) or receiving._NEGATIVE.search(intro):
+            return None
+        request = raw[ask.start("question") :]
+    elif previous and re.fullmatch(r"(?:current |available )?(?:stock|inventory)", raw):
+        request = raw
+    else:
+        return None
+    if _OTHER_OPERATION.search(raw):
+        return None
+    if re.fullmatch(r"(?:list|show) (?:me )?(?:all )?(?:items|products)", request) or re.fullmatch(
+        r"how (?:many|much) .+ do (?:we|i) have(?: now| today)?", request
+    ):
+        request += " in stock"
+    if not re.search(questions._STOCK, request):
+        return None
+    cat = language.Catalog(public["products"], public["accounts"])
+    try:
+        report = questions.local(request, cat, True, language._query_item)
+    except language._Unclear as exc:
+        return questions.clarify(str(exc))
+    if report and (report.get("topic") == "stock" or report["type"] == "clarify"):
+        return report
+    return None
+
+
 def command(turn, public, day, previous, resolve=None):
     """Resolve explicit operations before a question, remembered report or active bill."""
     raw = normalize(turn.text).replace("’", "'")
     if previous and receiving.cancelled(raw):
+        if language.is_question(turn.text):
+            return questions.clarify("The delivery is still open. Say “cancel” to discard it.")
         return {"type": "discard_receipt"}
     if re.search(r"\b(?:damaged|leaked|reject(?:ed)?|short delivery)\b", raw):
         return questions.clarify(
@@ -93,12 +138,14 @@ def command(turn, public, day, previous, resolve=None):
     ):
         return questions.clarify("I can’t apply that request. No records have changed.")
     if re.search(
-        r"^(?:did|when|have|has|was|were|how many)\b.*\b(?:arrive|received|come in|arrived|delivered)\b",
+        r"^(?:did|when|have|has|was|were|how many)\b.*\b(?:arrive|received?|come in|came in|arrived|delivered)\b",
         raw,
     ) and not re.search(r"\borders?\b", raw):
         return questions.clarify(
             "Check History for past deliveries. For current quantities, ask what’s in stock."
         )
+    if report := _stock_report(raw, public, previous):
+        return report
     receipt = receiving.turn(
         turn.text, public["products"], public["accounts"], day, previous, resolve
     )
