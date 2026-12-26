@@ -20,6 +20,8 @@ def main():
         assert "Tinkili" in c.get("/").text
         assert c.get("/manifest.webmanifest").json()["display"] == "standalone"
         assert c.get("/sw.js").status_code == 200
+        for image in ("/pickup-stores.webp", "/pickup-groceries.webp"):
+            assert c.get(image).raise_for_status().headers["content-type"] == "image/webp"
         assert c.get("/.env").status_code == 404
         before = c.get("/api/shop").raise_for_status().json()
         assert before["demo"] and not before["voice"]
