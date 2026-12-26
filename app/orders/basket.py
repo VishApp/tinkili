@@ -6,13 +6,17 @@ import re
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
-from . import activity, auth, language, orders, store
-from .locations import STORES
+from app.assistant import language
+from app.platform import activity, auth, store
+from app.shop.locations import STORES
+
+from . import access, lifecycle, views
+from .schemas import Basket, Strict
 
 router = APIRouter()
 
 
-class ShoppingList(orders.Strict):
+class ShoppingList(Strict):
     text: str = Field(min_length=1, max_length=2000)
     lang: str = Field(min_length=2, max_length=12)
 
@@ -70,7 +74,7 @@ def _interpret(body, request, user, products):
         )
         if action.get("type") != "sale" or set(action) != {"type", "items"}:
             raise HTTPException(422, hint)
-        lines = orders.Basket(revision=0, items=action["items"]).model_dump()["items"]
+        lines = Basket(revision=0, items=action["items"]).model_dump()["items"]
         keys = {line["item"] for line in lines}
         if len(keys) != len(lines) or not keys <= {p["id"] for p in products}:
             raise HTTPException(422, hint)
@@ -80,29 +84,29 @@ def _interpret(body, request, user, products):
 
 
 @router.post("/api/basket")
-def basket(body: Entry, request: Request, user: orders.User):
+def basket(body: Entry, request: Request, user: access.User):
     def catalogue(s, now):
-        orders._version(s, body, initial_read=True)
+        access.check_revision(s, body, initial_read=True)
         return [{k: p[k] for k in ("id", "name", "unit")} for p in s["products"].values()]
 
-    products = orders._transaction(request, user, catalogue)
+    products = access.transact(request, user, catalogue)
     lines = _interpret(body, request, user, products)
 
     def validate(s, now):
-        orders._version(s, body)
-        orders._quote(s, lines, now)
+        access.check_revision(s, body)
+        lifecycle.quote_items(s, lines, now)
         return {"items": lines}
 
-    return orders._transaction(request, user, validate)
+    return access.transact(request, user, validate)
 
 
 @router.get("/api/stores")
-def stores(request: Request, user: orders.User):
+def stores(request: Request, user: access.User):
     def listing(s, now):
-        mine = [o for o in s["orders"].values() if orders._owns(o, user)]
+        mine = [o for o in s["orders"].values() if access.owns(o, user)]
         result = {
-            "products": orders.public_products(s, now),
-            "active": sum(o["status"] not in orders.TERMINAL for o in mine),
+            "products": views.public_products(s, now),
+            "active": sum(o["status"] not in lifecycle.TERMINAL for o in mine),
         }
         last = max(
             (o for o in mine if o["status"] == "completed"),
@@ -122,15 +126,15 @@ def stores(request: Request, user: orders.User):
     for key, name in STORES.items():
         branch = auth.branch(user, key)
         try:
-            info = orders._transaction(request, branch, listing)
+            info = access.transact(request, branch, listing)
         except store.ShopSuspended:
             continue
-        result.append(dict(key=key, name=name, sessionId=orders.session_id(branch), **info))
+        result.append(dict(key=key, name=name, sessionId=access.session_id(branch), **info))
     return result
 
 
 @router.post("/api/stores/list")
-def compare_list(body: ShoppingList, request: Request, user: orders.User):
+def compare_list(body: ShoppingList, request: Request, user: access.User):
     directory = stores(request, user)
     # A shop can rename a seeded SKU or change its unit. Never price those as interchangeable.
     identities = dict.fromkeys(
