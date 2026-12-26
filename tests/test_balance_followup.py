@@ -210,6 +210,8 @@ def test_live_request_context_can_change_voice_without_transmitting_financial_da
     monkeypatch.delenv("K_SERVICE", raising=False)
     monkeypatch.setenv("TINKILI_MODE", "local")
     monkeypatch.setenv("TINKILI_DB", str(tmp_path / "balances.db"))
+    # This fixture exercises the local parser or its legacy provider contract.
+    monkeypatch.setenv("TINKILI_INTERPRETER", "offline")
     monkeypatch.setenv("SARVAM_API_KEY", "test-only")
     monkeypatch.setattr(
         sarvam.httpx, "post", lambda *args, **kwargs: pytest.fail("No remote requests")
