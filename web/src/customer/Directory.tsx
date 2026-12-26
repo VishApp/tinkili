@@ -1,14 +1,15 @@
+import type { Listing, Wanted } from '../shared/model'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Brand, type SwitchView } from './Storefront'
-import { Preferences } from './Preferences'
-import { message } from './api'
-import { Icon } from './Art'
-import { useWords } from './ui'
-import { money } from './model'
-import { findStores } from './StoreChoice'
+import { Brand, type SwitchView } from '../Storefront'
+import { Preferences } from '../shared/Preferences'
+import { message } from '../shared/api'
+import { Icon } from '../shared/Art'
+import { useWords } from '../shared/ui'
+import { money } from '../shared/model'
+import { findStores } from '../shared/StoreChoice'
 import { isStores, matches, sameName, comparisonText } from './discovery'
 import { Nearby, ShopperVoice, type Search } from './ShopperVoice'
-import { ProductPhoto } from './ProductPhoto'
+import { ProductPhoto } from '../shared/ProductPhoto'
 import { StorePhoto } from './StorePhoto'
 import {
   combine,
@@ -20,10 +21,8 @@ import {
   shelf,
   suggestion,
   wanted,
-  type Listing,
   type Match,
   type Visit,
-  type Wanted,
 } from './market'
 import './directory.css'
 
