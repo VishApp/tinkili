@@ -12,6 +12,8 @@ WORKDIR /srv/tinkili
 COPY requirements.txt .
 RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: -r requirements.txt && python -m pip check
 COPY app/ app/
+ENV TINKILI_MODEL_DIR=/opt/tinkili-model
+RUN python app/assistant/encoder.py
 COPY --from=frontend /build/dist/ web/dist/
 USER 65532:65532
 EXPOSE 8080
