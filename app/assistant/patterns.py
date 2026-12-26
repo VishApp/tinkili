@@ -61,31 +61,43 @@ class Binding:
         return None
 
 
-def bind(text, products, user, key, lang, scope):
+def bind(text, products, user, key, lang, scope, *, clauses=None):
     if not key or len(text) > 480:
         return None
-    wording = (
-        receiving._local_words(text.lower().strip(" .!?？؟।"))
-        if scope == "counter"
-        else language.normalize(text)
-    )
+    if scope == "counter":
+        parts = [
+            receiving._local_words(part.lower().strip(" .!?？؟।")) for part in clauses or (text,)
+        ]
+    else:
+        parts = [language.normalize(text)]
+    wording = " ".join(parts)
     if not wording or _UNSAFE.search(wording):
         return None
     cat = language.Catalog(products, [])
+    labels = sorted(cat.names, key=len, reverse=True)
     item = None
-    rest = wording
-    for label in sorted(cat.names, key=len, reverse=True):
-        if label not in rest or label.isdecimal():
-            continue
-        remaining, count = remove_label(rest, label)
-        if not count:
-            continue
-        if count != 1 or item or len(cat.names[label]) != 1:
+    residual = []
+    # A delivery statement and its request can name the same SKU once each.
+    for part in parts:
+        found = False
+        for label in labels:
+            if label not in part or label.isdecimal():
+                continue
+            part, count = remove_label(part, label)
+            if not count:
+                continue
+            if count != 1 or found or len(cat.names[label]) != 1:
+                return None
+            if item and item not in cat.names[label]:
+                return None
+            item = next(iter(cat.names[label]))
+            found = True
+        if residual and not found and not receiving.refers_to_delivery(part):
             return None
-        item = next(iter(cat.names[label]))
-        rest = remaining
+        residual.append(part)
     if not item:
         return None
+    rest = " ".join(residual)
     p = next(p for p in products if p["id"] == item)
     shelf = _SHELF.findall(rest)
     if shelf:
