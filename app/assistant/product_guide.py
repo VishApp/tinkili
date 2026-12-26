@@ -127,6 +127,10 @@ _CANCEL = re.compile(
 
 
 def _start(text):
+    if re.match(r"^(?:please )?add [^\d,]", text, re.I) and re.search(
+        r",\s*\d+\s+\w+[, ]+.*\b(?:sell at|selling price|price)\b", text, re.I
+    ) and not _START.search(text):
+        return re.sub(r"^(?:please )?add ", "", text, flags=re.I)
     match = _START.search(text)
     if not match:
         return None
@@ -168,6 +172,7 @@ _UNITS = {
     "jar": "jar jars",
     "tin": "tin tins can cans",
     "carton": "carton cartons",
+    "tub": "tub tubs",
     "sachet": "sachet sachets",
     "pair": "pair pairs",
 }
@@ -189,7 +194,7 @@ _MARKER = re.compile(rf"(?<!\S)(?:{_COST}|{_PRICE}|{_QTY}|{_EXPIRY})(?=\s|:)", r
 def _parts(raw):
     raw = re.sub(r"(?<=\d),(?=\d{3}\b)", "", raw)
     raw = re.sub(r"\s+(?:and|aur|और|പിന്നെ)\s+(?=₹|\d)", ", ", raw, flags=re.I)
-    raw = re.sub(r"\s+at\s+(?=₹|rs\.?)", ", ", raw, flags=re.I)
+    raw = re.sub(r"(?<!sell)(?<!selling)\s+at\s+(?=₹|rs\.?)", ", ", raw, flags=re.I)
     for part in re.split(r"\s*[,;]\s*", raw):
         start = 0
         for marker in _MARKER.finditer(part):
