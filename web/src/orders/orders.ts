@@ -1,16 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { request, CounterError, message } from './api'
+import { request, CounterError, message } from '../shared/api'
 import { payTest } from './checkout'
-import type { Line } from './model'
+import type { Line, Goods } from '../shared/model'
 
-export type Goods = {
-  photo?: string | null
-  id: string
-  name: string
-  unit: string
-  price: number
-  qty: number
-}
 export type OrderStatus =
   | 'requested'
   | 'accepted'
