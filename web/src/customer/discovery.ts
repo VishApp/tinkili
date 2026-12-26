@@ -1,7 +1,7 @@
-import { localeOptions } from './languages.ts'
-import { groceries } from './groceries.ts'
-import { shopText } from './shopText.ts'
-import type { Goods } from './orders'
+import { localeOptions } from '../shared/languages.ts'
+import { groceries } from '../shared/groceries.ts'
+import { shopText } from '../shared/shopText.ts'
+import type { Goods } from '../shared/model'
 
 const normalize = (q: string) =>
   q
