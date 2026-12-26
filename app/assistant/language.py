@@ -45,11 +45,16 @@ def normalize(text: str) -> str:
     text = re.sub(r"\b(\w+)-(litres?|liters?|[mk]?[lg])\b", r"\1 \2", text)
     # In "udhaar likh do", do is a verb, not the quantity two.
     text = re.sub(
-        r"\b(?:udhaar|udhar|उधार|khaate pe|credit)\b(?: (?:likh|(?:mein )?(?:daal|dal)) do\b)?",
+        r"\b(?:udhaar|udhar|उधार|khaate pe|credit)\b"
+        r"(?: (?:likh|लिख|(?:में )?डाल|(?:mein )?(?:daal|dal)) (?:do\b|दो(?=\s|[।.,?!]|$)))?",
         "credit",
         text,
     )
-    text = _NUMBER_WORD.sub(lambda m: _WORDS[m[0]], text)
+    text = _NUMBER_WORD.sub(
+        lambda m: "do" if m[0] == "do" and re.match(
+            r" (?:i|we|you|they|not|these|those|the|any|people|customers)\b", text[m.end():]
+        ) else _WORDS[m[0]], text
+    )
     text = re.sub(
         r"\b(" + "|".join(_TENS) + r")(?:[- ]([1-9])\b)?\b",
         lambda m: str((_TENS.index(m[1]) + 2) * 10 + int(m[2] or 0)),
@@ -102,6 +107,7 @@ _SYNONYMS = {
         "dudh",
         "doodh",
         "दूध",
+        "मिल्क",
         "പാൽ",
         "പാലിന്റെ",
         "പാലിൽ",
@@ -176,7 +182,10 @@ class Catalog:
             r"[\d,₹;&]|\b(?:and|aur|paid|took|for|sold|cash|upi|credit)\b", name
         ):
             raise _Unclear("Give one full account name and its payment details.")
-        matches = [a for a in self.accounts if a["kind"] == kind and a["name"].casefold() == name]
+        matches = [
+            a for a in self.accounts if a["kind"] == kind and
+            any(n.casefold() == name for n in [a["name"], *a.get("aliases", [])])
+        ]
         if not matches:
             matches = [
                 a
@@ -195,6 +204,8 @@ def parse_amount(value: str) -> int | float:
 
 def _line(text: str, cat: Catalog, *, change=False) -> dict | None:
     text = text.strip(" ,.")
+    if ordered := re.fullmatch(rf"(.+) (\d+) ({_UNITS})", text):
+        text = f"{ordered[2]} {ordered[3]} of {ordered[1]}"
     if mass := re.fullmatch(r"(\d+)(kg|l|g|ml) (.+)", text):
         item = cat.item(mass[3])
         if item and any(p["id"] == item and p["unit"] == mass[2] for p in cat.products):
@@ -238,7 +249,16 @@ def _line(text: str, cat: Catalog, *, change=False) -> dict | None:
     return {"item": item, "qty": int(qty)}
 
 
+_BILL_WORDS = {
+    "ने": "ne", "को": "ko", "लिया": "liya", "लिए": "liye", "लिये": "liye",
+    "यूपीआई": "upi", "कैश": "cash", "नकद": "cash", "से": "se",
+    "दिया": "diya", "दिए": "diye", "दिये": "diye", "बाकी": "baaki",
+    "पैकेट": "packet", "पैकेट्स": "packets", "पैक": "pack",
+}
+
+
 def _sale(text: str, cat: Catalog) -> dict | None:
+    text = re.sub(r"[^\s,.]+", lambda m: _BILL_WORDS.get(m[0], m[0]), text.replace("।", "."))
     action = {"type": "sale"}
     if match := re.search(r"[, .]+due(?: on)? (.+)$", text):
         action["due"] = _date(match[1])
@@ -262,9 +282,20 @@ def _sale(text: str, cat: Catalog) -> dict | None:
         action["customer"] = cat.account(match[1], "customer")
         text = re.sub(r" (?:liya|liye|lia|diya|diye|le gaya)$", "", match[2])
     else:
+        explicit_sale = re.match(r"^(?:i )?(?:sold|sell|bill|sale|give|gave)[ :]", text)
         text = re.sub(r"^(?:i )?(?:sold|sell|bill|add|sale|give|gave)(?: to)?[ :]+", "", text)
         if match := re.fullmatch(r"(.+?) (?:for|to) ([^\d,]+)", text):
-            action["customer"] = cat.account(match[2], "customer")
+            if re.search(
+                r"\b(?:stock|inventory|list|shelf|basket|cart|bill|buy|free|sale|shop|store|"
+                r"later|shopping|purchase|tomorrow|delivery|return|order|reserve)\b", match[2]
+            ):
+                raise _Unclear("Say whether this is a sale, a delivery or a buy list change.")
+            name = cat.account(match[2], "customer")
+            if not explicit_sale and not any(
+                a["kind"] == "customer" and a["id"] == name for a in cat.accounts
+            ):
+                raise _Unclear("For a new customer, say “bill” with the items and customer name.")
+            action["customer"] = name
             text = match[1]
         elif match := re.fullmatch(r"([^,\d]+?)[:, ]+(\d+ .+)", text):
             name = match[1]
@@ -372,12 +403,12 @@ def _inventory(text: str, cat: Catalog) -> dict | None:
         if item := cat.item(match[2]):
             return {"type": "watch", "item": item, "enabled": match[1] in {"watch", "track"}}
     if match := re.fullmatch(
-        r"(?:buy|order|add to (?:my )?(?:buy|shopping) list) (.+)|add (.+) to (?:my )?(?:buy|shopping) list",
+        r"(?:buy|order|add to (?:(?:the|my|our) )?(?:buy|shopping|purchase) list) (.+)|add (.+) to (?:(?:the|my|our) )?(?:buy|shopping|purchase) list",
         text,
     ):
         if line := _line(match[1] or match[2], cat):
             return {"type": "buy", **line}
-    if match := re.fullmatch(r"remove (.+) from (?:my )?(?:buy|shopping) list", text):
+    if match := re.fullmatch(r"remove (.+) from (?:(?:the|my|our) )?(?:buy|shopping|purchase) list", text):
         if item := cat.item(match[1]):
             return {"type": "buy", "item": item, "qty": 0}
     if match := re.fullmatch(
@@ -631,7 +662,7 @@ def _parse(text: str, cat: Catalog, *, read_only=False) -> dict | None:
         return report
     text = normalized
     text = re.sub(r"^(?:please |pls |kindly )| (?:please|pls)$", "", text)
-    if text in {"undo", "undo last", "undo last action", "undo last sale", "undo that"}:
+    if text in {"undo", "undo last", "undo last action", "undo last sale", "undo the last sale", "undo that"}:
         if read_only:
             raise _Unclear("Give an explicit undo command to review the last change.")
         return {"type": "undo"}
@@ -833,12 +864,17 @@ def product_followup(text, context, products):
         return None
     if context.kind in order_questions.TOPICS:
         return questions.clarify(order_questions.GUIDE)
+    if context.kind in {"average_bill", "margin", "collected"}:
+        return questions.clarify("For one item, ask about units sold, sales or profit.")
     topic = context.kind
     if context.metric == "profit":
         topic = "profit"
     if topic not in {"stock", "inventory", "restock", "profit"}:
         topic = "units"
-    return {"type": "query", "topic": topic, "period": context.period, "item": item}
+    query = {"type": "query", "topic": topic, "period": context.period, "item": item}
+    if getattr(context, "horizon", None) and topic in {"restock", "inventory"}:
+        query["horizon"] = context.horizon
+    return query
 
 
 def _report(raw, cat, text):
@@ -889,6 +925,7 @@ def _report(raw, cat, text):
 
 
 def _model(text: str, cat: Catalog, key: str, charge: sarvam.Charge, read_only=False) -> dict:
+    activity.route("model")
     words = set(normalize(text).split())
 
     def score(p):
