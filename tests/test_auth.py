@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from firebase_admin import credentials
 from google.auth.credentials import AnonymousCredentials
 
-from app import auth, store
+from app.platform import auth, store
 
 
 @pytest.fixture(autouse=True)
