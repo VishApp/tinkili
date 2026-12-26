@@ -9,9 +9,10 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from . import questions, store
-from .administration import SHOP_ID
-from .domain import norm
+from app.assistant import questions
+from app.platform import store
+from app.platform.administration import SHOP_ID
+from app.shop.domain import norm
 
 LIMIT = 50
 LIFETIME = timedelta(days=30)
@@ -90,7 +91,7 @@ def lookup(db, shop_id, text, key):
 
 
 def suggest(db, shop_id, text, key, recipe, lang):
-    from .language import LANGUAGES
+    from app.assistant.sarvam import LANGUAGES
 
     if not _valid(recipe):
         return None
