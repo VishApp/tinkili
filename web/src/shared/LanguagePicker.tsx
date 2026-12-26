@@ -51,10 +51,10 @@ export function LanguagePicker({ display, speech, onDisplay, onSpeech, disabled,
   const language = (speech === 'auto' ? visual : spoken).native
   const available = spokenLocales.has(replyCode(display, speech))
   const reply = visual.id === 'ml'
-    ? available ? 'കേൾക്കുക അമർത്തിയാൽ അപർണ വായിക്കും · ' + language : 'ഈ ഭാഷയിൽ മറുപടി എഴുത്തിൽ മാത്രം.'
+    ? available ? 'അടുത്ത മറുപടി · കേൾക്കുക അമർത്തിയാൽ അപർണ വായിക്കും · ' + language : 'ഈ ഭാഷയിൽ മറുപടി എഴുത്തിൽ മാത്രം.'
     : visual.id === 'hi'
-      ? available ? 'अपर्णा की आवाज़ के लिए सुनें दबाएँ · ' + language : 'इस भाषा में जवाब सिर्फ़ लिखकर मिलेगा।'
-      : available ? 'Tap Listen to hear Aparna in ' + language : 'Replies are text only in this language.'
+      ? available ? 'अगला जवाब · अपर्णा की आवाज़ के लिए सुनें दबाएँ · ' + language : 'इस भाषा में जवाब सिर्फ़ लिखकर मिलेगा।'
+      : available ? 'Next reply · Tap Listen to hear Aparna in ' + language : 'Replies are text only in this language.'
   const term = normalize(query)
   const preferred = [...new Set([selected.id, ...recent])].filter((id) => id !== 'auto')
   const leading: (typeof automatic)[] = preferred.map((id) => locales[id])
