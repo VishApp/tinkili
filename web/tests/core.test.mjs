@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { active, changeQty, fresh, next, total, update } from '../src/model.ts'
-import { localeOptions, words } from '../src/languages.ts'
-import { Utterance, wav } from '../src/speech.ts'
+import { active, changeQty, fresh, next, total, update } from '../src/shared/model.ts'
+import { localeOptions, words } from '../src/shared/languages.ts'
+import { Utterance, wav } from '../src/shared/speech.ts'
 
 test('all 23 languages have complete labels and script direction', () => {
   assert.equal(localeOptions.length, 23)
