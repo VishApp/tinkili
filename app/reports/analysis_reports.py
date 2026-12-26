@@ -3,7 +3,9 @@
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from .domain import check, day_after, money, product, rs, view
+from app.shop.domain import check, day_after, money, product, rs, view
+
+from .periods import SPANS
 
 METRICS = {
     "revenue": ("Sales", "₹"),
@@ -19,7 +21,7 @@ METRICS = {
     "credit_sales": ("Credit sales", "₹"),
     "collected": ("Old credit collected", "₹"),
 }
-SPANS = {"day": 1, "yesterday": 1, "week": 7, "month": 30}
+
 LABEL = {"day": "Today", "yesterday": "Yesterday", "week": "Last 7 days", "month": "Last 30 days"}
 
 
