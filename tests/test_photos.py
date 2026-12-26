@@ -8,7 +8,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import auth, main, photos, store
+from app import main
+from app.platform import auth, store
+from app.shop import photos
 
 EMULATOR = os.environ.get("TINKILI_TEST_EMULATOR")
 
