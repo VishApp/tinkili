@@ -4,7 +4,7 @@
 
 Tinkili is a mobile web app with a FastAPI server. The microphone starts only after a tap. Speak one list or type it. Shop questions return an answer immediately. Changes to the ledger require review and confirmation.
 
-[Verification record](VERIFICATION.md) · [Cloud Run deployment](DEPLOY.md) · [Build plan](PLAN.md)
+[Repository layout](#repository-layout) · [Verification record](VERIFICATION.md) · [Cloud Run deployment](DEPLOY.md) · [Build plan](PLAN.md)
 
 ## Find a product or add a photo
 
@@ -27,6 +27,7 @@ On one device, tap the Tinkili logo to return home. The counter opens the last s
 
 ## Ask about the shop
 
+- Ask “How many orders were packed today?” to count orders marked ready, including ones already picked up. “What's ready now?” counts only orders still waiting for pickup. Older orders without a reliable packing date are flagged. The shop tracks pickups, so it cannot verify delivery to a home.
 - Tap the microphone and ask “Today how many packets of milk have we sold?” The counter counts units on confirmed bills and completed pickups. Reservations and cancelled orders do not count. Ask “What about last week?” while the answer is open to see the same item over the last seven days, including today. Tap a bar to inspect the date and value.
 - Ask “How much should I restock for the next 30 days?” The estimate projects recorded sales on full in-stock days over the previous 30 days and deducts available units. It excludes today from the historical rate. Missing history stays unknown. Check expiry dates and buy perishables in stages. No stock entry or purchase follows from asking.
 - Ask “How can I improve sales?” to check recorded demand, low stock and slow sellers. The suggestions depend on what the shop has recorded.
@@ -68,6 +69,23 @@ The sample shop has six 500ml bottles of coconut oil. Five requests for the 1L p
 4. When someone buys because of the update, open **Missing items → Record pickup**. Confirm one bottle by UPI. This is a new bill, so skip the step for an order already billed. Today now shows ₹210 in sales, including one ₹210 pickup, ₹30 gross profit and three 1L bottles left in Stock. Try **Show pickup sales this week** or undo the transaction in History.
 
 A request matches an exact catalogue name or a saved identifier, including an owner-entered alias. An offer closes after seven calendar days, when the item sells out or expires, or when the pack identity or price changes. The pickup total comes from purchases explicitly linked by the owner. To measure incremental sales, a real pilot would need to compare similar restocks with and without an update.
+
+## Repository layout
+
+The [public API](app/main.py) serves the [web app](web/src/main.tsx). The [private Studio API](app/studio.py) has a [separate web entry point](web/src/studio/studio.tsx).
+
+| Area | Server | Web |
+| --- | --- | --- |
+| Bills, stock, credit and shop records | [Shop rules and transactions](app/shop/) | [Shopkeeper counter](web/src/counter/) |
+| Store search and shopping | [Basket and availability](app/orders/basket.py) | [Customer storefront](web/src/customer/) |
+| Pickup and payment | [Orders](app/orders/) | [Order controls shared by both screens](web/src/orders/) |
+| Voice and typed questions | [Routing, language and Sarvam clients](app/assistant/) | [Microphone, languages and common UI](web/src/shared/) |
+| Sales, balances and restocking | [Reports](app/reports/) | [Counter charts](web/src/counter/ReportVisual.tsx) |
+| Access, storage and usage | [Platform services](app/platform/) | [Studio](web/src/studio/) |
+
+For example, [order questions](app/orders/questions.py) distinguish a current queue from a count over time. [Metrics](app/orders/metrics.py) count events recorded during [order transitions](app/orders/lifecycle.py). The [report](app/orders/reports.py) formats the answer for the counter. Keep those calculations independent of HTTP handlers so a spoken question and a typed question use the same rules.
+
+Add server tests in [tests](tests/) and browser or JavaScript tests in [web/tests](web/tests/). Run [the local checks](ops/verify.sh) with `./ops/verify.sh`. Run `python ops/release.py` without arguments to check the Cloud Run upload list without deploying.
 
 ## Run locally
 
