@@ -39,6 +39,20 @@ try {
   await page.getByText(/Microphone access is off/).waitFor()
   assert.equal(await input.inputValue(), '2 milk')
   await page.context().grantPermissions(['microphone'], { origin })
+  await page.evaluate(() => {
+    const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+    navigator.mediaDevices.getUserMedia = async (options) => {
+      const stream = await get(options)
+      window.activeTrack = stream.getAudioTracks()[0]
+      return stream
+    }
+  })
+  await mic.click()
+  await page.getByText('Listening…').waitFor()
+  await page.evaluate(() => window.activeTrack.dispatchEvent(new Event('ended')))
+  await page.getByText(/Microphone disconnected/).waitFor()
+  assert.equal(sent, 0)
+  assert.equal(await input.inputValue(), '2 milk')
   await mic.click()
   await page.getByText('Listening…').waitFor()
   await page.getByRole('button', { name: 'Cancel' }).click()
