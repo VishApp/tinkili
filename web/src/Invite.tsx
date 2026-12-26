@@ -1,0 +1,150 @@
+import { useRef, useState } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
+import { Icon } from './Art'
+import { request, savePairing, message } from './api'
+import './invite.css'
+
+export async function joinCustomer(token: string) {
+  const data = await request<{ shopId: string }>('join', { token })
+  savePairing(data.shopId)
+}
+
+export function Invite() {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [link, setLink] = useState('')
+  const [notice, show] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [connected, connect] = useState(0)
+  async function issue() {
+    if (busy) return
+    setLink('')
+    show('')
+    setBusy(true)
+    if (!dialog.current?.open) dialog.current?.showModal()
+    try {
+      const data = await request<{ token: string; connected: number }>('invite', {})
+      setLink(location.origin + '/#join=' + data.token)
+      connect(data.connected)
+    } catch (e) {
+      show(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link)
+      show('Copied. Open the link in another browser.')
+    } catch {
+      dialog.current?.querySelector('input')?.select()
+      show('Select and copy the link above.')
+    }
+  }
+  async function revoke(all: boolean) {
+    setBusy(true)
+    try {
+      await request(all ? 'disconnect' : 'cancel-invite', {})
+      setLink('')
+      if (all) connect(0)
+      show(all ? 'Customer access removed.' : 'Unused link cancelled.')
+    } catch (e) {
+      show(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname)
+  return (
+    <>
+      <button className="alt tk-invite" onClick={issue} disabled={busy}>
+        <Icon name="store" size={18} /> Connect customer
+      </button>
+      <dialog
+        className="tk-pair"
+        ref={dialog}
+        aria-labelledby="tk-link-title"
+        onClose={() => setLink('')}
+      >
+        <div className="tk-invite-content">
+          <div className="tk-invite-header">
+            <h2 id="tk-link-title">Connect a customer</h2>
+            <button aria-label="Close customer link" onClick={() => dialog.current?.close()}>
+              ×
+            </button>
+          </div>
+          {busy ? (
+            <p role="status">Updating access…</p>
+          ) : (
+            link && (
+              <>
+                <p>
+                  {local
+                    ? 'Open this link in a private window on this computer.'
+                    : 'Scan with another phone, or open this link in another browser.'}
+                </p>
+                {!local && (
+                  <QRCodeSVG
+                    value={link}
+                    size={178}
+                    marginSize={3}
+                    level="M"
+                    title="Open the customer shop"
+                    fgColor="#131533"
+                  />
+                )}
+                <p className="small">
+                  One use within 10 minutes. Each customer sees only the catalogue and their own
+                  orders.
+                </p>
+                {connected > 0 && (
+                  <p className="small">
+                    {connected} connected · Use this link for the next customer.
+                  </p>
+                )}
+                <input
+                  aria-label="Private customer link"
+                  value={link}
+                  readOnly
+                  onFocus={(e) => e.target.select()}
+                />
+                <button className="action" onClick={copy}>
+                  Copy customer link
+                </button>
+              </>
+            )
+          )}
+          {notice && (
+            <p className="small" role="status">
+              {notice}
+            </p>
+          )}
+          {link && !busy && (
+            <button className="link" onClick={() => revoke(false)}>
+              Cancel unused link
+            </button>
+          )}
+          {connected > 0 && !busy && (
+            <button
+              className="link"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Disconnect all customers? They will need new links to see their orders and pickup PINs.',
+                  )
+                )
+                  void revoke(true)
+              }}
+            >
+              Disconnect all customers
+            </button>
+          )}
+          {!link && !busy && (
+            <button className="alt" onClick={issue}>
+              Create a new link
+            </button>
+          )}
+        </div>
+      </dialog>
+    </>
+  )
+}
