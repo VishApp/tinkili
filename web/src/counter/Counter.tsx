@@ -5,6 +5,7 @@ import { OrderList } from '../orders/OrderProgress'
 import { useOrders } from '../orders/orders'
 import { locales } from '../shared/languages'
 import { useSettings } from '../shared/Preferences'
+import type { SpeechInput } from '../shared/deviceSpeech'
 import { replyCode } from '../shared/LanguagePicker'
 import {
   account,
@@ -34,6 +35,7 @@ import {
   type Tab,
 } from '../shared/model'
 import { type Route, type Screen, CounterContext, Entry, useWords } from '../shared/ui'
+import { TurnForm } from './TurnForm'
 import { Voice } from './Voice'
 import { Spoken } from './Spoken'
 import { ReportChart, RememberReport } from './ReportTools'
@@ -174,17 +176,32 @@ export function Counter({
   const count = waiting.length + Number(visible(draft))
   const { speech } = useSettings()
   const page = route.page
-  const prior = useRef<{ value: Plan['context'] | Plan['insight']; until: number } | null>(null)
+  const memoryKey = ['tk-context', shop.shopId, draft.id, locale.id, speech].join('/')
+  type Reference = NonNullable<Plan['context'] | Plan['insight']>
+  const prior = useRef<{value: Reference; history: object[]; until: number} | null>(null)
   function forget() {
     prior.current = null
+    try { sessionStorage.removeItem(memoryKey) } catch {}
   }
-  useLayoutEffect(forget, [draft.id, shop.shopId, locale.id, speech])
+  useLayoutEffect(() => {
+    prior.current = null
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(memoryKey) || 'null')
+      if (saved?.until > Date.now() && Array.isArray(saved.history)) prior.current = saved
+      else forget()
+    } catch { forget() }
+  }, [memoryKey])
   useLayoutEffect(() => {
     if (!result) return
     const value = result.context ?? result.insight
-    prior.current = value && !result.saved && !result.action && !result.token
-      ? { value, until: Date.now() + 3 * 60_000 }
-      : null
+    if (result.saved || result.action || result.token || result.cancelled) return forget()
+    if (!value || !('period' in value)) return
+    const reference = Object.fromEntries(Object.entries(value).filter(([k]) =>
+      ['kind','period','scope','item','metric','view','horizon','revision','account'].includes(k)))
+    const previous = prior.current && prior.current.until > Date.now() ? prior.current.history : []
+    const next = { value: reference as Reference, history: [...previous, reference].slice(-4), until: Date.now() + 30 * 60_000 }
+    prior.current = next
+    try { sessionStorage.setItem(memoryKey, JSON.stringify(next)) } catch {}
   }, [result])
   const visitingOrders = shop.demo && page === 'orders'
   const [watchOrders, watch] = useState(Boolean(initial.hasBuyers))
@@ -318,6 +335,7 @@ export function Counter({
     spoken = false,
     inputLang?: string | null,
     reconsider = false,
+    answerField?: Plan['field'],
   ) {
     if (lock.current) return
     lock.current = true
@@ -343,11 +361,19 @@ export function Counter({
         speech,
         receipt,
         voiceSignal,
+        prior.current && prior.current.until > Date.now() ? prior.current.history : undefined,
+        answerField,
       )
       if (voiceSignal?.aborted) return
       if (!isCurrent(origin, visit)) {
         if (spoken && typeof input === 'string' && plan.action?.type === 'sale')
           parkLateSpeech(origin, input, true)
+        return
+      }
+      if (plan.destination === 'orders' && shop.demo) {
+        if (origin.text === input) mutate({ text: '' })
+        forget()
+        navigate({ page: 'orders' })
         return
       }
       if (plan.kind === 'clarify' && typeof input !== 'string') {
@@ -399,7 +425,7 @@ export function Counter({
       lock.current = false
     }
   }
-  async function record(data: Blob, origin: Draft) {
+  async function record(data: SpeechInput, origin: Draft) {
     const request = new AbortController()
     transcription.current = request
     voiceBill(origin.id)
@@ -407,7 +433,7 @@ export function Counter({
     warn('')
     const visit = at.current
     try {
-      const { text, lang } = await hear(data, speech, request.signal)
+      const { text, lang } = data instanceof Blob ? await hear(data, speech, request.signal) : data
       if (request.signal.aborted) return
       if (!isCurrent(origin, visit) || lock.current) parkLateSpeech(origin, text)
       else await review(text, origin, true, lang)
@@ -534,7 +560,7 @@ export function Counter({
         <Voice
           go={go}
           blocked={retry}
-          forget={leaveVoice}
+          forget={() => transcription.current?.abort()}
           page={page}
           turn={at.current}
           value={editor}
@@ -716,7 +742,8 @@ export function Counter({
               )}
               {result.insight && <ReportVisual insight={result.insight} />}
               <div role={result.kind === 'clarify' ? 'alert' : undefined}>
-                {!singleBalance && result.lines.map((line, index) => {
+                {result.form && <TurnForm key={result.receipt ?? result.field} form={result.form} busy={busy} send={value => void review(value, active(current.current), false, null, false, result.field)} />}
+                {!singleBalance && !result.form && result.lines.map((line, index) => {
                   const choice = result.choices?.[index]
                   if (result.insight?.kind === 'sales' && result.period === 'day' && index === 2)
                     return null
@@ -770,7 +797,7 @@ export function Counter({
                 </button>
               )}
               {result.chart && <ReportChart chart={result.chart} />}
-              {result.stockRows && <InventoryTable rows={result.stockRows} />}
+              {result.stockRows && <InventoryTable rows={result.stockRows} explainOnly={result.context?.kind === 'restock'} />}
               {result.context && ['inventory', 'restock', 'stock'].includes(result.context.kind) && (
                 <div className="report-actions">
                   {(['day', 'week', 'month'] as const).map((period) => (
