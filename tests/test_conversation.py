@@ -1,8 +1,11 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app import balances, domain, language, main, spoken, transactions
-from app.words import remove_label
+from app import main
+from app.assistant import language, sarvam, spoken
+from app.assistant.words import remove_label
+from app.reports import balances
+from app.shop import domain, transactions
 
 QUESTION = "നമ്മുടെ ഷോപ്പിൽ നിന്ന് ആരെങ്കിലും ക്രെഡിറ്റ് അല്ലെങ്കിൽ കടങ്ങൾ വാങ്ങിച്ചായിരുന്നോ?"
 DAY = "2026-12-26"
@@ -14,7 +17,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("TINKILI_MODE", "local")
     monkeypatch.setenv("TINKILI_DB", str(tmp_path / "conversation.db"))
     monkeypatch.setenv("SARVAM_API_KEY", "voice-test")
-    monkeypatch.setattr(language.httpx, "post", lambda *a, **k: pytest.fail("Unexpected network"))
+    monkeypatch.setattr(sarvam.httpx, "post", lambda *a, **k: pytest.fail("Unexpected network"))
     with TestClient(main.app) as c:
         yield c
 
@@ -62,7 +65,7 @@ def test_unicode_catalogue_words():
     assert remove_label("ചായ\u200d", "ചായ")[1] == 0
     assert remove_label("दूधवाला", "दूध")[1] == 0
     public = domain.view(domain.start(True, DAY), DAY)
-    cat = language._Catalog(public["products"], public["accounts"])
+    cat = language.Catalog(public["products"], public["accounts"])
     assert language._query_item(QUESTION, cat) is None
     assert language._query_item("എത്ര ചായ വിറ്റു?", cat) == "tea"
     with pytest.raises(language._Unclear):
@@ -119,7 +122,7 @@ def test_payments_remove_only_the_current_debt():
     assert s["days"][DAY]["collected"] == 1875
 
 
-@pytest.mark.parametrize("code", sorted(language.DIRECT))
+@pytest.mark.parametrize("code", sorted(sarvam.DIRECT))
 def test_aparna_for_every_spoken_locale(client, code, monkeypatch):
     p = ask(client, QUESTION, lang="en", replyLang=code)
     assert p["title"] == "Customers who owe you" and p["speech"]["lang"] == code + "-IN"
@@ -130,7 +133,7 @@ def test_aparna_for_every_spoken_locale(client, code, monkeypatch):
         assert json["language_code"] == p["speech"]["lang"]
         raise ValueError("No audio fixture")
 
-    monkeypatch.setattr(language, "_post", post)
+    monkeypatch.setattr(sarvam, "post", post)
     with pytest.raises(ValueError, match="No audio fixture"):
         spoken._render(p["speech"]["text"], code + "-IN", "test", lambda n: None)
 
@@ -164,7 +167,7 @@ def test_spoken_guide_and_advice_are_localized_without_translation(client):
 
 def test_reinterpreting_debt_does_not_drop_customer_scope():
     public = domain.view(domain.start(True, DAY), DAY)
-    cat = language._Catalog(public["products"], public["accounts"])
+    cat = language.Catalog(public["products"], public["accounts"])
     model = dict(type="query", topic="credit", item="ALL", view="auto", period="day")
     assert language._report(model.copy(), cat, QUESTION)["scope"] == "customer"
     with pytest.raises(language._Unclear):
