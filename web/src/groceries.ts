@@ -1,0 +1,17 @@
+export const groceries = [
+  ['milk', 'Milk'],
+  ['bread', 'Bread'],
+  ['eggs', 'Eggs'],
+  ['rice', 'Rice'],
+  ['tea', 'Tea'],
+  ['oil', 'Coconut oil 500ml'],
+  ['biscuits', 'Biscuits'],
+  ['banana', 'Bananas'],
+  ['tomato', 'Tomatoes'],
+  ['potato', 'Potatoes'],
+  ['onion', 'Onions'],
+  ['bun', 'Milk buns'],
+  ['cake', 'Plum cake'],
+  ['sugar', 'Sugar'],
+  ['salt', 'Salt'],
+]
