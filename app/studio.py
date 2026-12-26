@@ -105,6 +105,11 @@ def shops(actor: Operator, cursor: str | None = None):
     return administration.list_shops(app.state.db, cursor, limit=40)
 
 
+@app.get("/api/studio/learning")
+def learning_summary(actor: Operator, shop: str):
+    return administration.learning_summary(app.state.db, shop)
+
+
 @app.post("/api/studio/status")
 def change(payload: Status, actor: Operator):
     return administration.set_suspended(
@@ -156,6 +161,14 @@ def events(actor: Operator, shop: str | None = None):
     if shop is not None and not administration.SHOP_ID.fullmatch(shop):
         raise HTTPException(422, "Choose a valid shop.")
     return {"events": activity.recent(app.state.db, shop)}
+
+
+@app.get("/api/studio/requests")
+def requests_report(actor: Operator):
+    fields = ("id", "requestAt", "endpoint", "status", "ms", "outcome", "providers",
+              "estimatedPaise", "calls")
+    rows = activity.recent(app.state.db, requests=True)
+    return {"requests": [{k: row[k] for k in fields if k in row} for row in rows]}
 
 
 @app.get("/")
