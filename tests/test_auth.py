@@ -99,6 +99,9 @@ def test_cloud_config_is_public_and_requires_app_check(monkeypatch, cloud):
     config = auth.config()
     assert config["firebase"]["authDomain"] == "demo-tinkili.firebaseapp.com"
     assert "shop@example.com" not in str(config)
+    assert config["ownerEnabled"] is True
+    monkeypatch.delenv("TINKILI_OWNER_EMAILS")
+    assert auth.config()["ownerEnabled"] is False
     for key in ("FIREBASE_AUTH_EMULATOR_HOST", "FIRESTORE_EMULATOR_HOST"):
         with monkeypatch.context() as env:
             env.setenv(key, "127.0.0.1:9999")
@@ -212,5 +215,10 @@ def test_firebase_admin_offline_verification_and_revocation(api, cloud, monkeypa
     assert session.json()["role"] == "judge"
     assert session.json()["shop_id"].startswith("demo-")
     assert session.json()["ip"] == "192.0.2.1"
+    forwarded = {"X-Tinkili-Identity": bearer["Authorization"], "X-Firebase-AppCheck": sign(check)}
+    assert client.get("/who", headers=forwarded).json()["shop_id"] == session.json()["shop_id"]
+    assert client.get("/who", headers={"X-Tinkili-Identity": bearer["Authorization"]}).status_code == 403
+    assert client.get("/who", headers={**forwarded, "X-Tinkili-Identity": "invalid"}).status_code == 401
     user["validSince"] = str(now + 10)
+    assert client.get("/who", headers=forwarded).status_code == 401
     assert client.get("/who", headers=headers).status_code == 401
