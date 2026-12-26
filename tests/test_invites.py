@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app import invites, main
+from app import main
+from app.platform import invites
 
 
 @pytest.fixture
