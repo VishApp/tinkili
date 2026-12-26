@@ -4,7 +4,8 @@
 !requirements.txt
 !app/
 app/*
-!app/*.py
+!app/**/
+!app/**/*.py
 !web/
 web/*
 !web/package*.json
@@ -16,9 +17,10 @@ web/*
 !web/worker.js
 !web/src/
 web/src/*
-!web/src/*.tsx
-!web/src/*.ts
-!web/src/*.css
+!web/src/**/
+!web/src/**/*.tsx
+!web/src/**/*.ts
+!web/src/**/*.css
 !web/public/
 web/public/*
 !web/public/*.svg
