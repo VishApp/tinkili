@@ -1,0 +1,74 @@
+"""Inputs for a single assistant turn and its limited follow-up context."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.orders.metrics import EVENTS
+
+from . import product_guide
+
+
+class ReportContext(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    kind: Literal[
+        "units",
+        "sales",
+        "stock",
+        "restock",
+        "inventory",
+        "items_sold",
+        "top",
+        "slow",
+        "unsold",
+        "out",
+        "bills",
+        "profit",
+        "average_bill",
+        "margin",
+        "units_total",
+        "collected",
+        "credit",
+        "order_placed",
+        "order_packed",
+        "order_collected",
+        "order_delivery",
+        "order_queue",
+        "order_ready",
+        "order_to_pack",
+        "order_packing",
+    ]
+    view: Literal["auto", "compare", "trend", "breakdown"] | None = None
+    metric: Literal["profit"] | None = None
+    period: Literal["day", "week", "month", "yesterday"]
+    item: str | None = Field(None, max_length=90)
+    scope: Literal["customer", "supplier", "pending"] | None = None
+    account: str | None = Field(None, pattern="^[0-9a-f]{32}$")
+    revision: int | None = Field(None, ge=0)
+
+    @model_validator(mode="after")
+    def check_scope(self):
+        if self.period == "yesterday" and self.kind not in EVENTS and self.kind != "order_delivery":
+            raise ValueError("Invalid follow-up period.")
+        if self.kind == "credit":
+            if self.item or self.view or self.metric or self.revision is None:
+                raise ValueError("Invalid balance context.")
+            if self.account and self.scope not in ("customer", "supplier"):
+                raise ValueError("Missing account scope.")
+        elif self.scope or self.account or self.revision is not None:
+            raise ValueError("Unexpected balance context.")
+        return self
+
+
+class Plan(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    revision: int = Field(ge=0)
+    text: str | None = Field(None, max_length=2000)
+    action: dict | None = None
+    draft: dict | None = None
+    lang: str = Field("en-IN", max_length=12)
+    inputLang: str | None = Field(None, min_length=1, max_length=12)
+    replyLang: str | None = Field(None, min_length=1, max_length=12)
+    context: ReportContext | None = None
+    reconsider: bool = False
+    guide: product_guide.Guide | None = None
