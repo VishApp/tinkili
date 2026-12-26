@@ -32,12 +32,14 @@ export function Spoken({ speech }: { speech: NonNullable<Plan['speech']> }) {
   const [blocked, block] = useState(recording)
   const current = useRef<AudioContext | null>(null)
   const cached = useRef<AudioBuffer | null>(null)
-  const pending = useRef<ReturnType<typeof listen> | null>(null)
+  const pending = useRef<AbortController | null>(null)
   const { locale } = useWords()
   const display = locale.id === 'or' ? 'od' : locale.id
   const [play, stop, cancel] = labels[display] ?? labels.en
 
   function halt() {
+    pending.current?.abort()
+    pending.current = null
     const ctx = current.current
     current.current = null
     if (ctx && ctx.state !== 'closed') void ctx.close()
@@ -76,8 +78,9 @@ export function Spoken({ speech }: { speech: NonNullable<Plan['speech']> }) {
       }
       if (current.current !== ctx) return
       if (!cached.current) {
-        pending.current ??= listen(speech)
-        const { audio } = await pending.current
+        const request = new AbortController()
+        pending.current = request
+        const { audio } = await listen(speech, request.signal)
         if (current.current !== ctx) return
         const bytes = Uint8Array.from(atob(audio), (c) => c.charCodeAt(0))
         const decoded = await ctx.decodeAudioData(bytes.buffer)
@@ -94,7 +97,6 @@ export function Spoken({ speech }: { speech: NonNullable<Plan['speech']> }) {
       source.start()
       setState('playing')
     } catch (err) {
-      pending.current = null
       if (current.current !== ctx) return
       halt()
       setError(
@@ -110,9 +112,19 @@ export function Spoken({ speech }: { speech: NonNullable<Plan['speech']> }) {
     }
   }
 
+  const label = state === 'loading' ? cancel : state === 'playing' ? stop : play
   return (
-    <div className="spoken">
-      <button type="button" onClick={toggle} disabled={blocked} lang={locale.id}>
+    <>
+      <button
+        className="spoken"
+        type="button"
+        onClick={toggle}
+        disabled={blocked}
+        lang={locale.id}
+        aria-label={label}
+        title={label}
+        data-loading={state === 'loading' || undefined}
+      >
         {state === 'idle' ? (
           <svg
             aria-hidden="true"
@@ -130,11 +142,9 @@ export function Spoken({ speech }: { speech: NonNullable<Plan['speech']> }) {
         ) : (
           <Icon name="stop" size={18} />
         )}
-        {state === 'loading' ? cancel : state === 'playing' ? stop : play}
+        <span>{state === 'idle' ? play : stop}</span>
       </button>
-      <span role="status" className="small">
-        {state === 'loading' ? '…' : error}
-      </span>
-    </div>
+      {error && <span className="small spoken-error" role="status">{error}</span>}
+    </>
   )
 }
