@@ -5,7 +5,7 @@ from app.shop.domain import (
     check,
     day_after,
     demand_by_pack,
-    forecast,
+    estimate,
     money,
     product,
     rs,
@@ -52,7 +52,8 @@ def _restock(s, products, day, span):
     rows = []
     for item in products:
         pack = s["products"][item["id"]]
-        count, sold, target = forecast(s, pack, day, span)
+        result = estimate(s, pack, day, span)
+        count, sold, target = result.days, result.sold, result.target
         name = pack["name"]
         if target is not None:
             more = max(0, target - item["qty"])
@@ -64,9 +65,9 @@ def _restock(s, products, day, span):
         else:
             more = None
             detail = f"{name} · no recorded full day in stock yet"
-        rows.append(({"label": name, "value": more}, detail))
+        rows.append(({"label": name, "value": more}, detail, result.quality()))
     rows.sort(key=lambda row: not row[0]["value"])
-    series = [point for point, _ in rows]
+    series = [point for point, _, _ in rows]
     needed = sum(bool(point["value"]) for point in series)
     if not series:
         summary = "Add products and record sales before estimating demand."
@@ -86,14 +87,18 @@ def _restock(s, products, day, span):
     lines = [summary, "Based on full in-stock days recorded in the last 30 days, excluding today."]
     if needed:
         lines.append("Check expiry dates before each purchase.")
-    lines.extend(detail for _, detail in rows)
-    return lines, {"kind": "restock", "days": span, "series": series}
+    lines.extend(detail for _, detail, _ in rows)
+    return lines, {
+        "kind": "restock", "days": span, "series": series,
+        "quality": [quality for _, _, quality in rows],
+    }
 
 
 def _inventory(s, products, day, span):
     rows = []
     for x in products:
-        days, sold, target = forecast(s, s["products"][x["id"]], day, span)
+        result = estimate(s, s["products"][x["id"]], day, span)
+        days, sold, target = result.days, result.sold, result.target
         rows.append(
             {
                 "name": x["name"],
@@ -102,6 +107,7 @@ def _inventory(s, products, day, span):
                 "buy": None if target is None else max(0, target - x["qty"]),
                 "days": days,
                 "sold": sold,
+                "forecast": result.quality(),
             }
         )
     rows.sort(key=lambda row: (not row["buy"], row["available"] != 0))
@@ -246,13 +252,14 @@ def answer(s, a, day, lang="en"):
         lines, extra["insight"] = _restock(s, products, day, span)
     elif t == "restock":
         title = "Buy for the next two days"
+        summary, extra["stockRows"] = _inventory(s, products, day, span)
         lines = [
             f"{x['name']} × {x['suggested']} · {x['reason']}"
             for x in products
             if x["suggested"] or p
         ]
         if not lines:
-            lines = _inventory(s, products, day, span)[0][1:] or ["Add a product in Stock first."]
+            lines = summary[1:] or ["Add a product in Stock first."]
     elif t == "list":
         title = "Buying list"
         lines = [
