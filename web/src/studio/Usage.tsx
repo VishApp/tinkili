@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Icon } from '../shared/Art'
 import './usage.css'
 
@@ -178,7 +178,7 @@ function units(s: Stats) {
 function Models({ models }: { models: Model[] }) {
   return (
     <section className="panel usage-models">
-      <h2>By model</h2>
+      <h2>Recorded model usage</h2>
       {!models.length ? (
         <p className="usage-empty">No calls with model details in this period.</p>
       ) : (
@@ -435,6 +435,7 @@ function Breakdown({ view, data, directory, time, reset }: Omit<Props, 'showUser
 
 export function Usage({ view, data, directory, time, showUsers, reset }: Props) {
   const [accounts, setAccounts] = useState(data.users)
+  useEffect(() => setAccounts(data.users), [data.users])
   async function resetAccount(id: string, current: Allowance) {
     const allowance = await reset(id, current)
     setAccounts((rows) => rows.map((row) => row.id === id ? { ...row, allowance } : row))
@@ -507,8 +508,9 @@ export function Usage({ view, data, directory, time, showUsers, reset }: Props) 
             )}
           </div>
           <p className="usage-context">
-            One question can use several Sarvam calls. Replaying the same open answer reuses its audio.
-            Estimates include failed and pending calls across all shops and exclude hosting. Actual charges may differ.
+            Tinkili measures audio and characters sent to Sarvam. Token counts come from provider replies.
+            Rupee amounts are budget estimates, including failed and pending calls. Studio has no
+            access to provider invoices or hosting charges.
           </p>
           {data.days > 1 && <Daily days={data.daily} />}
           <div className="usage-split">
