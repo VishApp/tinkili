@@ -4,6 +4,7 @@ import calendar
 import json
 import logging
 import sqlite3
+import time
 from collections import defaultdict
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
@@ -76,11 +77,15 @@ class Meter:
 def measure(path, kwargs):
     meter = Meter(path, kwargs)
     token = CURRENT.set(meter)
+    start = time.monotonic()
     try:
         yield meter
     finally:
         CURRENT.reset(token)
         if meter.reservation:
+            from app.platform import activity
+
+            activity.measured(meter.units, meter.outcome, time.monotonic() - start)
             db, key, index = meter.reservation
             receipt = (key, index, meter.outcome)
             if (batch := RECEIPTS.get()) is not None:
