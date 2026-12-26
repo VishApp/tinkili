@@ -3,8 +3,9 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError
 
-from app import domain, product_guide, transactions
-from app.product_guide import Guide, turn
+from app.assistant import product_guide
+from app.assistant.product_guide import Guide, turn
+from app.shop import domain, transactions
 
 DAY = "2026-12-26"
 OPEN = "A new item came into my shop, can you help me add it?"
