@@ -1,0 +1,288 @@
+"""Parse stock arrivals separately from sales and absolute stock counts."""
+
+import re
+from datetime import date, timedelta
+
+from app.shop.domain import count, money, rupees
+
+from . import language as lang
+from . import product_guide, questions
+
+_ARRIVAL = re.compile(
+    r"^(?:(?:today|so)[, ]+)?(?:(?:i|we)(?: have)? )?"
+    r"(?:received|got|receive|restocked|stock in|delivered|took delivery of)\s+"
+)
+_ADD = re.compile(
+    r"^(?:(?:can|could|would|will) you (?:please )?)?(?:please )?"
+    r"(?:add|put|enter|record) (.+?) (?:in|into|to) (?:the |my |our )?(?:stock|inventory)$"
+)
+_END = re.compile(
+    r" (?:has |have |just )?(?:arrived|came in|came|were delivered|was delivered)(?: today)?$"
+)
+_RETRY = "Give one delivery at a time, with the exact pack and the number received."
+_UNITS = r"packets?|packs?|pkts?|pieces?|bottles?|loaves|loaf|boxes|box|units?|kg|tubs?"
+_NEGATIVE = re.compile(
+    r"\b(?:if|maybe|might|could have|already|never|don't|didn't|do not|not yet|"
+    r"cancel|tomorrow we|expecting|expected|damaged|leaked|short|return(?:ed)?|reject\w*)\b"
+    r"|मत |नहीं|വേണ്ട|ഇല്ല"
+)
+
+
+def _local_words(text):
+    text = re.sub(r" (?:jod|jodh|add|daal) (?:do|dena)$", " jodo", text)
+    text = re.sub(r" (?:जोड़|जोड|डाल) (?:दो|दीजिए)$", " जोड़ें", text)
+    text = lang.normalize(text)
+    text, stock_command = re.subn(
+        r"(?:[, .]+)(?:സ്റ്റോക്കിൽ ചേർക്കാമോ|സ്റ്റോക്കിൽ ചേർക്കൂ|"
+        r"സ്റ്റോക്കിൽ ചേർക്കുക|स्टॉक में जोड़ें|स्टॉक में जोड़ो|stock (?:mein|me) jodo)$",
+        "",
+        text,
+    )
+    text = re.sub(r" (?:കൂടി )?(?:വന്നു|എത്തി)$| (?:और )?आए हैं$| (?:aur )?aaye hain$", " arrived", text)
+    text = re.sub(r" (?:പാക്കറ്റ്|പാക്കറ്റുകൾ|पैकेट|पैक)(?= |$)", " packets", text)
+    if stock_command and not text.endswith(" arrived"):
+        text = f"add {text} to stock"
+    return re.sub(r" (?:के|ke) (?=\d)", " ", text)
+
+
+def cancelled(raw):
+    return product_guide._CANCEL.fullmatch(raw) or raw in {
+        "no",
+        "don't save",
+        "do not save",
+        "don't add it",
+        "discard it",
+        "cancel delivery",
+    }
+
+
+def _supplier(label, cat):
+    name = label.removeprefix("supplier ").removesuffix(" today")
+    if re.search(
+        r"\b(?:last|yesterday|tomorrow|today|week|month|ago|from|on|unpaid|due|nothing|"
+        r"per|at|pay|not|no|money|received|days?|monday|tuesday|wednesday|thursday|"
+        r"friday|saturday|sunday|supplier|each|or|with|without|full|and)\b",
+        name,
+    ):
+        raise lang._Unclear("Give one supplier name, then say how much you paid.")
+    return cat.account(name, "supplier")
+
+
+def _check_unit(cat, item, unit):
+    if not unit:
+        return
+    p = next(p for p in cat.products if p["id"] == item)
+    if unit in ("unit", "units") or unit == p["unit"]:
+        return
+    if not product_guide._UNIT.get(unit) or (
+        product_guide._UNIT[unit] != product_guide._UNIT.get(p["unit"])
+    ):
+        raise lang._Unclear("Check the pack and unit for this delivery.")
+
+
+def _details(body, cat, day):
+    fields = {}
+    body = re.sub(r"\bunpaid$", "paid nothing", body)
+    formats = (
+        ("due", r"(?:rest |balance )?due(?: on)? (.+)"),
+        ("paid", rf"(?:i |we )?(?:paid|have paid) ({lang._MONEY}|nothing(?: yet)?|in full|fully)"),
+        ("expiry", r"(?:expiry|expires?|expiring|best before)(?: on)? (.+)"),
+        ("supplier", r"from ([^,₹.\d]+)"),
+        ("cost", rf"(?:at|cost|@) *{lang._MONEY}(?: each| per ({_UNITS}))?"),
+    )
+    while True:
+        for key, pattern in formats:
+            match = re.search(rf"[, .]+{pattern}$", body)
+            if not match:
+                continue
+            if key in fields or (key == "paid" and "full" in fields):
+                raise lang._Unclear("Give just one value for each delivery detail.")
+            value = match[1]
+            if key == "supplier":
+                fields[key] = _supplier(value, cat)
+            elif key in {"due", "expiry"}:
+                today = date.fromisoformat(day)
+                weekdays = "monday tuesday wednesday thursday friday saturday sunday".split()
+                if value in weekdays:
+                    offset = (weekdays.index(value) - today.weekday()) % 7
+                    fields[key] = (today + timedelta(days=offset)).isoformat()
+                else:
+                    fields[key] = lang._date(value)
+            elif key == "paid" and value in {"in full", "fully"}:
+                fields["full"] = True
+            elif key == "paid" and value.startswith("nothing"):
+                fields[key] = 0
+            else:
+                fields[key] = lang.parse_amount(match[2] if key == "paid" else value)
+                if key == "cost":
+                    fields["cost_unit"] = match[2]
+            body = body[: match.start()]
+            break
+        else:
+            return body, fields
+
+
+def _match(body, cat):
+    body = re.sub(r"\bmore ", "", body)
+    shelf = re.search(r"(?:^| )(?:(?:at|on|in) )?(?:shelf )?([a-z]-? ?\d+)(?= |$)", body)
+    if shelf:
+        body = " ".join((body[: shelf.start()] + " " + body[shelf.end() :]).split())
+    body = re.sub(r" (?:packet|pack) (?:pack|packet)(?= |$)", " packet", body)
+    if re.search(r"(?:^| )[-−]\s*\d|\d+\.\d+ |[₹,;&]|\b(?:and|or|aur|plus|for)\b", body):
+        raise lang._Unclear(_RETRY)
+    line = lang._line(body, cat)
+    if not line and not re.search(r"(?<!\w)\d+(?!\w)", body):
+        line = lang._line("1 " + body, cat)
+        if line:
+            line.pop("qty")
+    if not line:
+        raise lang._Unclear("Which item arrived? Say the exact product, pack size and quantity.")
+    if shelf:
+        p = next(p for p in cat.products if p["id"] == line["item"])
+        if shelf[1].replace(" ", "") != lang.normalize(p.get("shelf") or "").replace(" ", ""):
+            raise lang._Unclear(
+                "That shelf doesn’t match this product. Check the pack and shelf in Stock."
+            )
+    return line
+
+
+def _parse(text, cat, day):
+    raw = text.lower().strip(" .!?।")
+    body = _local_words(raw)
+    if _ARRIVAL.match(body):
+        if re.search(r"[?？؟]", text) or re.match(
+            r"^(?:(?:today|so)[, ]+)?(?:i |we )?delivered ", body
+        ):
+            raise lang._Unclear(
+                "Did stock arrive at your shop? Say “received” with the quantity and item."
+            )
+        if re.fullmatch(rf"(?:received|got) {lang._MONEY} from .+", body):
+            return None
+        if re.match(r"^(?:received|got) (?:a |an )?(?:payment|order|credit)\b", body):
+            return None
+        body = _ARRIVAL.sub("", body)
+    elif match := _ADD.fullmatch(body):
+        body = match[1]
+    elif _END.search(body) and not re.match(r"^(?:what|when|which|has|have|did|how|who|is) ", body):
+        body = _END.sub("", body)
+    elif re.search(r"\b(?:add|put) (?:it|them|this) (?:to|in) (?:the )?(?:stock|inventory)$", body):
+        body = re.sub(
+            r"[., ]+(?:(?:can|could|will) you )?(?:please )?(?:add|put) "
+            r"(?:it|them|this) (?:to|in) (?:the )?(?:stock|inventory)$",
+            "",
+            body,
+        )
+        body = re.sub(r"^so[, ]+", "", body)
+        body = re.sub(
+            r" (?:has |have )?(?:more )?stock (?:has )?(?:came|come|arrived)(?: today)?$", "", body
+        )
+        body = re.sub(r" (?:has|have) (?=\d)", " ", body)
+        body = _END.sub("", body)
+    else:
+        return None
+    if _NEGATIVE.search(raw) or re.search(r"\b(?:not|or|instead|without|minus)\b", raw):
+        raise lang._Unclear("Check the delivery first. How many sellable units actually arrived?")
+    body, fields = _details(body, cat, day)
+    line = _match(body.removesuffix(" today"), cat)
+    _check_unit(cat, line["item"], fields.pop("cost_unit", None))
+    return {"type": "receive", **line, **fields}
+
+
+def _resume(raw, previous, cat):
+    state = previous.copy()
+    text = _local_words(raw)
+    named = re.sub(
+        r"^(?:actually[, ]+)?(?:make (?:that|it) |change (?:it|that) to |i meant )?", "", text
+    )
+    if re.match(r"^\d+ ", named) and not lang.is_question(raw):
+        line = lang._line(named, cat)
+        if line:
+            if line["item"] != state["item"]:
+                raise lang._Unclear(
+                    "That’s a different item. Cancel this delivery or say what arrived."
+                )
+            return {**state, "qty": line["qty"]}
+    correction = re.fullmatch(
+        rf"(?:(?:actually|no|sorry)[, ]+)?(?:(?:it was|make (?:that|it)|change (?:it|that) to|"
+        rf"i meant|quantity is) )?(\d+)(?: ({_UNITS}))?(?:,? not (\d+))?",
+        text,
+    )
+    if correction and (
+        "qty" not in state
+        or correction[2]
+        or re.search(r"actually|sorry|make|change|meant|not|it was|quantity", text)
+    ):
+        if correction[3] and int(correction[3]) != state.get("qty"):
+            raise lang._Unclear("The previous quantity doesn’t match. Say the delivery again.")
+        _check_unit(cat, state["item"], correction[2])
+        state["qty"] = int(correction[1])
+    elif re.fullmatch(r"(?:i |we )?(?:paid )?(?:in full|fully paid|paid in full|all paid)", text):
+        state["full"] = True
+        state.pop("paid", None)
+    elif re.fullmatch(
+        r"(?:i |we )?(?:paid )?(?:nothing(?: yet)?|unpaid|not paid(?: yet)?|on credit)", text
+    ):
+        state["paid"] = 0
+        state.pop("full", None)
+    elif m := re.fullmatch(rf"(?:i |we )?(?:paid )?{lang._MONEY}", text):
+        if "supplier" not in state or ("paid" not in text and "paid" in state):
+            raise lang._Unclear("Say “change it to 5 packets” to correct the quantity.")
+        state["paid"] = lang.parse_amount(m[1])
+        state.pop("full", None)
+    elif m := re.fullmatch(r"(?:from |supplier (?:is )?)([^,₹.\d]+)", text):
+        state["supplier"] = _supplier(m[1], cat)
+    elif m := re.fullmatch(rf"(?:unit cost|cost|at) {lang._MONEY}(?: each)?", text):
+        state["cost"] = lang.parse_amount(m[1])
+    elif text in {"stock only", "just stock", "only stock"}:
+        for key in ("supplier", "paid", "due", "full"):
+            state.pop(key, None)
+    elif (
+        ("paid" in state or "full" in state)
+        and not state.get("supplier")
+        and any(a["name"].casefold() == text and a["kind"] == "supplier" for a in cat.accounts)
+    ):
+        state["supplier"] = cat.account(text, "supplier")
+    else:
+        return None
+    return state
+
+
+def turn(text, products, accounts, day, previous=None):
+    if not previous and not re.search(
+        r"\b(?:receiv\w*|got|restocked|stock|inventory|delivered|arrived|came|aaye)\b|"
+        r"വന്നു|എത്തി|സ്റ്റോക്കിൽ|स्टॉक|आए",
+        text,
+        re.I,
+    ):
+        return None
+    cat = lang.Catalog(products, accounts)
+    try:
+        if previous:
+            update = _resume(text.lower().strip(" .!?।"), previous, cat)
+            if update:
+                return update
+        return _parse(text, cat, day)
+    except lang._Unclear as exc:
+        return questions.clarify(str(exc))
+
+
+def prepare(action, products):
+    """Return a prompt for missing terms or an executable receive action."""
+    p = next((p for p in products if p["id"] == action.get("item")), None)
+    if not p:
+        return None
+    if "qty" not in action:
+        return "qty"
+    count(action["qty"])
+    cost = action.get("cost", p.get("cost"))
+    if ("supplier" in action or "paid" in action or "full" in action) and cost is None:
+        return "cost"
+    total = rupees(money(cost, True) * action["qty"]) if cost is not None else None
+    if action.get("full"):
+        action["paid"] = total
+        del action["full"]
+    if "supplier" in action and "paid" not in action:
+        return "payment"
+    if "paid" in action and action["paid"] < total and "supplier" not in action:
+        return "supplier"
+    return None
