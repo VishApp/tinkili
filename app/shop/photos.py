@@ -9,8 +9,8 @@ from io import BytesIO
 from fastapi import HTTPException, Response
 from PIL import Image, ImageOps
 
-from . import invites, store
-from .domain import RuleError
+from app.platform import invites, store
+from app.shop.domain import RuleError
 
 MAX_BYTES = 700 * 1024
 MAX_SIDE = 1280
