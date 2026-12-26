@@ -122,7 +122,7 @@ def test_counter_intents(parse, monkeypatch, text, expected):
     "text, fields",
     [
         ("milk price", {"topic": "price", "item": "milk"}),
-        ("what should I buy tomorrow?", {"topic": "restock"}),
+        ("what should I buy tomorrow?", {"topic": "restock", "horizon": 1}),
         ("what expires this week?", {"topic": "expiry", "period": "week"}),
         ("what did people ask for?", {"topic": "requests"}),
         ("show my profit this week", {"topic": "profit", "period": "week"}),
