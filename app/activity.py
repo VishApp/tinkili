@@ -1,0 +1,163 @@
+"""Short-lived operational events. No utterances, financial values or customer identifiers."""
+
+import json
+import logging
+import re
+import sqlite3
+import time
+from contextlib import closing
+from contextvars import ContextVar
+from datetime import timedelta
+from uuid import uuid4
+
+from starlette.background import BackgroundTask
+
+from . import store, usage
+
+COLLECTION = "tinkili_activity"
+WINDOW = timedelta(hours=24)
+STAGES = {
+    "/api/voice": "voice",
+    "/api/plan": "plan",
+    "/api/pickup-preview": "plan",
+    "/api/listen": "listen",
+    "/api/confirm": "confirm",
+    "/api/basket": "basket",
+    "/api/stores/list": "basket",
+}
+SOURCES = {
+    "ledger": "units revenue today profit top slow credit pickups payment sale undo items_sold bills method average_bill margin collected units_total",
+    "inventory": "stock restock expiry watch buy list receive inventory out unsold stock_value",
+    "catalogue": "product price basket",
+    "counter": "advice requests help request credit_request promise resolve_credit shared pickup reset",
+}
+ACTIVE = ContextVar("tinkili_activity", default=None)
+
+
+def identify(shop):
+    if (event := ACTIVE.get()) is not None and re.fullmatch(r"(?:demo|owner)-[a-f0-9]{64}", shop):
+        event["shop"] = shop
+
+
+def intent(name):
+    if (event := ACTIVE.get()) is None:
+        return
+    if name in ("cash", "upi", "online", "credit_sales"):
+        name = "method"
+    for source, choices in SOURCES.items():
+        if name in choices.split():
+            event.update(intent=name, source=source)
+            return
+
+
+def result(kind):
+    if (event := ACTIVE.get()) is not None and kind in ("answer", "review", "clarify", "choice", "guide"):
+        event["outcome"] = kind
+        if kind == "clarify" and event["intent"] == "units":
+            event["source"] = "catalogue"
+
+
+def language(code):
+    if (event := ACTIVE.get()) is not None and code and re.fullmatch(r"[a-z]{2,3}(-IN)?", code):
+        event["language"] = code
+
+
+def route(name):
+    if (event := ACTIVE.get()) is not None and name in ("model", "local", "remembered"):
+        event["route"] = name
+
+
+def prior(kind):
+    if (event := ACTIVE.get()) is not None and kind in (
+        "units", "sales", "inventory", "restock", "stock", "items_sold", "top",
+        "slow", "unsold", "out", "profit", "bills", "method", "credit",
+    ):
+        event["context"] = kind
+
+
+def provider(paise):
+    if (event := ACTIVE.get()) is not None:
+        event["estimatedPaise"] += paise
+        event["calls"] += 1
+
+
+async def monitor(request, call_next):
+    stage = STAGES.get(request.url.path)
+    if not stage or request.method != "POST":
+        return await call_next(request)
+    start = time.monotonic()
+    event = dict(
+        id=uuid4().hex, stage=stage, outcome="success", context=None, intent=None,
+        language=None, source="audio" if stage in ("voice", "listen") else None,
+        calls=0, estimatedPaise=0,
+    )
+    token = ACTIVE.set(event)
+    receipts = []
+    batch = usage.RECEIPTS.set(receipts)
+    try:
+        if stage == "basket":
+            intent("basket")
+        response = await call_next(request)
+    except Exception:
+        if event.get("shop") or receipts:
+            finish(event, 500, start)
+            await BackgroundTask(_complete, request.app.state.db, event, receipts)()
+        raise
+    finally:
+        ACTIVE.reset(token)
+        usage.RECEIPTS.reset(batch)
+    if event.get("shop") or receipts:
+        finish(event, response.status_code, start)
+        response.headers["X-Tinkili-Event"] = event["id"]
+        response.background = BackgroundTask(_complete, request.app.state.db, event, receipts)
+    return response
+
+
+def finish(event, status, start):
+    if status >= 400:
+        event["outcome"] = "limited" if status == 429 else "error"
+    event.update(ms=round((time.monotonic() - start) * 1000), status=status,
+                 at=store._now().isoformat())
+
+
+def _complete(db, event, receipts):
+    usage.flush(db, receipts)
+    if event.get("shop"):
+        _write(db, event)
+
+
+def _write(db, event):
+    try:
+        expiry = store._now() + WINDOW
+        if isinstance(db, store.SQLiteStore):
+            with db._write() as conn:
+                conn.execute(
+                    "INSERT INTO records (bucket,key,content,expires) VALUES (?, ?, ?, ?)",
+                    (COLLECTION, event["id"], json.dumps(event), expiry.timestamp()),
+                )
+        else:
+            db.db.collection(COLLECTION).document(event["id"]).create(
+                {**event, "expiresAt": expiry}, retry=None, timeout=3
+            )
+    except Exception:
+        logging.warning("Studio activity write failed for event %s", event["id"])
+
+
+def recent(db, shop=None):
+    cutoff = (store._now() - WINDOW).isoformat()
+    if isinstance(db, store.SQLiteStore):
+        query = "SELECT content FROM records WHERE bucket=? AND json_extract(content,'$.at')>?"
+        params = [COLLECTION, cutoff]
+        if shop:
+            query += " AND json_extract(content,'$.shop')=?"
+            params.append(shop)
+        query += " ORDER BY json_extract(content,'$.at') DESC LIMIT 200"
+        with closing(sqlite3.connect(db.path)) as conn:
+            return [json.loads(row[0]) for row in conn.execute(query, params)]
+    from google.cloud.firestore_v1.base_query import FieldFilter
+
+    query = db.db.collection(COLLECTION).where(filter=FieldFilter("at", ">", cutoff))
+    if shop:
+        query = query.where(filter=FieldFilter("shop", "==", shop))
+    rows = query.order_by("at", direction="DESCENDING").limit(200).stream()
+    return [{k: v for k, v in doc.to_dict().items() if k != "expiresAt"} for doc in rows]
