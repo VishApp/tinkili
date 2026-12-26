@@ -13,7 +13,10 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from . import activity, questions, usage
+from .item_sales import sold_query
 from .lexicon import LABELS, TOPICS
+from .words import remove_label
 
 Charge = Callable[[int], None]
 DIRECT = frozenset("bn en gu hi kn ml mr od pa ta te".split())
@@ -24,30 +27,54 @@ _OFFLINE = "Sarvam is unavailable. Try typing a short command or use the shop co
 
 def _code(lang: str) -> str:
     code = lang.lower().replace("_", "-").split("-")[0]
-    code = "od" if code == "or" else code
+    code = {"or": "od", "hinglish": "hi"}.get(code, code)
     if code not in LANGUAGES:
         raise ValueError("Choose a supported language.")
     return code + "-IN"
 
 
+_SCRIPTS = {
+    "ml": "MALAYALAM",
+    "hi": "DEVANAGARI",
+    "mr": "DEVANAGARI",
+    "gu": "GUJARATI",
+    "bn": "BENGALI",
+    "ta": "TAMIL",
+    "te": "TELUGU",
+    "kn": "KANNADA",
+    "pa": "GURMUKHI",
+    "od": "ORIYA",
+}
+
+
+def matches_script(text, lang):
+    script = _SCRIPTS.get(_code(lang).split("-")[0])
+    return not script or any(
+        c.isalpha() and unicodedata.name(c, "").startswith(script) for c in text
+    )
+
+
 def _post(path: str, key: str, charge: Charge, paise: int, **kwargs) -> dict:
     if not key:
         raise ValueError(_OFFLINE)
-    charge(paise)
-    try:
-        response = httpx.post(
-            "https://api.sarvam.ai/" + path,
-            headers={"api-subscription-key": key},
-            timeout=20,
-            **kwargs,
-        )
-        response.raise_for_status()
-        data = response.json()
-        if isinstance(data, dict):
-            return data
-    except (httpx.HTTPError, ValueError, UnicodeError):
-        pass
-    raise ValueError(_OFFLINE)
+    with usage.measure(path, kwargs) as meter:
+        charge(paise)
+        activity.provider(paise)
+        try:
+            response = httpx.post(
+                "https://api.sarvam.ai/" + path,
+                headers={"api-subscription-key": key},
+                timeout=20,
+                **kwargs,
+            )
+            response.raise_for_status()
+            data = response.json()
+            if isinstance(data, dict):
+                meter.success(data)
+                return data
+        except (httpx.HTTPError, ValueError, UnicodeError):
+            pass
+        raise ValueError(_OFFLINE)
 
 
 def _wav(audio: bytes) -> tuple[bytes, int]:
@@ -81,20 +108,33 @@ def _wav(audio: bytes) -> tuple[bytes, int]:
     return header + pcm, math.ceil(len(pcm) / 32000)
 
 
-def transcribe(audio: bytes, lang: str, key: str, charge: Charge) -> str:
+def recognize(audio: bytes, lang: str, key: str, charge: Charge) -> tuple[str, str | None]:
     clip, seconds = _wav(audio)
+    requested = "unknown" if lang.lower() == "auto" else _code(lang)
     data = _post(
         "speech-to-text",
         key,
         charge,
         math.ceil(seconds * 49 / 60),
         files={"file": ("clip.wav", clip, "audio/wav")},
-        data={"model": "saaras:v4", "mode": "transcribe", "language_code": _code(lang)},
+        data={"model": "saaras:v4", "mode": "transcribe", "language_code": requested},
     )
     transcript = data.get("transcript")
     if not isinstance(transcript, str) or not transcript.strip():
         raise ValueError("No clear speech. Try again or type the command.")
-    return transcript.strip()
+    detected = data.get("language_code")
+    code = None if requested == "unknown" else requested
+    if isinstance(detected, str) and detected:
+        try:
+            code = _code(detected)
+        except ValueError:
+            pass
+    return transcript.strip(), code
+
+
+def transcribe(audio: bytes, lang: str, key: str, charge: Charge) -> str:
+    text, _ = recognize(audio, lang, key, charge)
+    return text
 
 
 def _digits(text: str) -> str:
@@ -166,7 +206,7 @@ _WORDS.update({"char": "4", "panch": "5", "che": "6", "पांच": "5", "ए�
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 _NUMBER_WORD = re.compile(r"(?<!\w)(" + "|".join(_WORDS) + r")(?!\w)")
 _MONEY = r"(?:₹\s*|rs\.?\s*|inr\s*)?(\d+(?:\.\d{1,2})?)(?:\s*(?:rupees?|rupaye|rupay|rs\.?|रुपये))?"
-_UNITS = r"packets?|pkts?|packs?|bottles?|pieces?|pcs?|loaves|loaf|boxes|box|units?"
+_UNITS = r"packets?|pkts?|packs?|bottles?|pieces?|pcs?|loaves|loaf|boxes|box|units?|dozen"
 _SIZE = r"\d+(?:\.\d+)?(?:ml|kg|g|l)\b"
 
 
@@ -229,12 +269,35 @@ def _date(text: str) -> str:
 
 
 _SYNONYMS = {
-    "milk": ["dudh", "doodh", "दूध", "പാൽ", "paal"],
-    "bread": ["ब्रेड", "ബ്രെഡ്"],
-    "eggs": ["egg", "anda", "ande", "अंडे", "മുട്ട"],
+    "milk": [
+        "dudh",
+        "doodh",
+        "दूध",
+        "പാൽ",
+        "പാലിന്റെ",
+        "പാലിൽ",
+        "പാലു",
+        "പാലും",
+        "മിൽക്ക്",
+        "മിൽക്കിന്റെ",
+        "മില്ക്",
+        "മിൽക്കു",
+        "paal",
+        "paalinte",
+    ],
+    "bread": ["ब्रेड", "ബ്രെഡ്", "ബ്രെഡിന്റെ", "ബ്രെഡും", "ബ്രഡും", "ബ്രഡ്", "ബ്രഡിന്റെ"],
+    "eggs": ["egg", "anda", "ande", "अंडे", "മുട്ട", "മുട്ടയുടെ"],
     "rice": ["chawal", "चावल", "അരി"],
     "tea": ["chai", "चाय", "ചായ"],
-    "biscuits": ["biscuit", "biskut", "बिस्कुट"],
+    "biscuits": ["biscuit", "biskut", "बिस्कुट", "ബിസ്കറ്റ്"],
+    "bananas": ["banana", "പഴം", "केला"],
+    "tomatoes": ["tomato", "തക്കാളി", "टमाटर"],
+    "onions": ["onion", "സവാള", "प्याज"],
+    "potatoes": ["potato", "ഉരുളക്കിഴങ്ങ്", "आलू"],
+    "milk buns": ["bun", "buns"],
+    "plum cake": ["cake"],
+    "sugar": ["പഞ്ചസാര", "चीनी"],
+    "salt": ["ഉപ്പ്", "नमक"],
 }
 
 
@@ -522,6 +585,7 @@ def _inventory(text: str, cat: _Catalog) -> dict | None:
 
 _TOPICS = {
     "help": r"help|how to use|what can you do|examples?",
+    "pickups": r"pick[ -]?ups?|sales from (?:my |the )?(?:updates?|status)|what (?:can|should) i share|back in stock",
     "requests": r"(?:people|customers?|they|anyone) ask(?:ed)? for|unfilled|lost demand|missed sales|requests?",
     "expiry": r"expir\w*|best before|out of date",
     "restock": r"restock|reorder|(?:need|should|shall|must|to) (?:i |we )?(?:buy|order)|low stock|running low|kya kharid\w*",
@@ -535,6 +599,46 @@ _TOPICS = {
     "price": r"price|cost|how much is|rate|kitne ka|daam",
     "today": r"today|summary|overview|dashboard",
 }
+
+
+def _query_item(text: str, cat: _Catalog) -> str | None:
+    text = _normalize(text)
+    matches = set()
+    remainder = text
+    for label in sorted(cat.names, key=len, reverse=True):
+        if label not in remainder:
+            continue
+        remainder, n = remove_label(remainder, label)
+        if n:
+            matches.add(cat.item(label))
+    if len(matches) > 1:
+        raise _Unclear("Ask about one product at a time, or ask for all items.")
+    if matches and re.search(_SIZE, remainder):
+        raise _Unclear("Check the product size. Choose the exact pack in Stock.")
+    return next(iter(matches), None)
+
+
+def _monthly_restock(raw: str, text: str, cat: _Catalog) -> dict | None:
+    if not re.search(
+        r"\b(?:30[ -]?days?|(?:next|coming|upcoming) month|monthly|30 din|agle mahine)\b"
+        r"|(?:30|तीस) दिन|अगले महीन|(?:30|മുപ്പത്) ദിവസ|അടുത്ത മാസ",
+        text,
+    ):
+        return None
+    if not re.search(
+        r"\b(?:re[ -]?stock(?:ing)?|re[ -]?order|replenish(?:ment)?|buy|purchase plan|"
+        r"(?:should|shall|must|to) (?:i |we )?purchase|"
+        r"(?:stock|inventory) (?:up|plan|forecast)|"
+        r"(?:should|shall|must|to) (?:i |we )?order|(?:stock|inventory) (?:do |will |is )?"
+        r"(?:i |we )?(?:need|required|requirements?)|kharid\w*|manga\w*)\b"
+        r"|खरीद|मंगा|मँग|स्टॉक चाहिए|വാങ്ങ|സ്റ്റോക്ക് എടുക്ക|സ്റ്റോക്ക് വേണം",
+        " ".join(raw.casefold().split()),
+    ):
+        return None
+    result = {"type": "query", "topic": "restock", "period": "month"}
+    if item := _query_item(text, cat):
+        result["item"] = item
+    return result
 
 
 def _query(text: str, cat: _Catalog) -> dict | None:
@@ -553,13 +657,28 @@ def _query(text: str, cat: _Catalog) -> dict | None:
     ):
         if not re.match(r"(?:who|what|how|which|when|where|show|list|do i|is|are|should)\b", text):
             return None
-    if re.search(r"(^| )\d+(?: |$)", text) and not re.match(r"what|how|show|which|when|in\b", text):
+    if re.search(r"(^| )\d+(?: |$)", re.sub(r"\b(?:7|30) days\b", "", text)) and not re.match(
+        r"what|how|show|which|when|in\b", text
+    ):
         return None
     topic = next((k for k, rx in _TOPICS.items() if re.search(rf"\b(?:{rx})\b", text)), None)
     if not topic:
         return None
+    if topic == "today" and not re.fullmatch(
+        r"(?:(?:show|give) (?:me )?)?(?:(?:a |the )?(?:summary|overview|dashboard)(?: of| for)? )?"
+        r"today(?:'s)?(?: summary| overview| dashboard)?|summary|overview|dashboard",
+        text,
+    ):
+        return None
+    if (
+        topic == "stock"
+        and "how many" in text
+        and not _query_item(text, cat)
+        and not re.search(r"\b(?:stock|inventory|products|items|left|available)\b", text)
+    ):
+        return None
     result = {"type": "query", "topic": topic}
-    if re.search(r"\b(month|monthly)\b", text):
+    if re.search(r"\b(month|monthly|30[ -]days?)\b", text):
         result["period"] = "month"
     elif re.search(r"\b(week|weekly|7 days)\b", text):
         result["period"] = "week"
@@ -567,23 +686,111 @@ def _query(text: str, cat: _Catalog) -> dict | None:
         result["period"] = "day"
     if topic == "credit":
         for account in cat.accounts:
-            if re.search(rf"(?<!\w){re.escape(account['name'].lower())}(?!\w)", text):
+            if remove_label(text, account["name"].casefold())[1]:
                 result[account["kind"]] = cat.account(account["name"], account["kind"])
                 break
     if topic in {"stock", "price", "expiry", "restock"}:
-        for label in sorted(cat.names, key=len, reverse=True):
-            if re.search(rf"(?<!\w){re.escape(label)}(?!\w)", text):
-                if set(re.findall(_SIZE, text)) - set(re.findall(_SIZE, label)):
-                    raise _Unclear("Check the product size. Choose the exact pack in Stock.")
-                result["item"] = cat.item(label)
-                break
+        if item := _query_item(text, cat):
+            result["item"] = item
     return result
 
 
-def _parse(text: str, cat: _Catalog) -> dict | None:
-    text = _normalize(text)
+def _question(text: str) -> bool:
+    return bool(
+        questions.interrogative(text)
+        or re.search(r"[?？؟]", text)
+        or re.match(
+            r"(?:please )?(?:what|who|when|where|which|how|why|is|are|was|were|has|have|did|"
+            r"can|could|would|should|do (?:i|we|you)|show|tell|brief|summari[sz]e|list|"
+            r"i need .*\b(?:report|summary|overview))\b",
+            text.strip().lower(),
+        )
+        or re.search(
+            r"(?<!\w)(?:kya|kitn[aei]|kaise|batao|बताओ|बताइए|क्या|कितना|कितनी|कितने|"
+            r"എത്ര|എന്താണ്|എങ്ങനെ|പറയാമോ|ethra|enthu|parayamo)(?!\w)",
+            text.lower(),
+        )
+    )
+
+
+def _sales_question(raw: str, read_only: bool) -> dict | None:
+    # Check the spoken words before normalization turns Hindi "do" into the digit 2.
+    text = _digits(unicodedata.normalize("NFC", raw)).casefold().replace("’", "'")
+    text = " ".join(re.sub(r"[,.?!।:;]", " ", text).split())
+    words = set(text.split())
+    today = words.intersection(
+        "today today's todays daily aaj aj aajki aajka आज आजकी आजका ഇന്ന് ഇന്നത്തെ "
+        "innu innathe innathae innathey innathhe".split()
+    )
+    sale = words.intersection(
+        "sales sale turnover revenue bikri bikree बिक्री बिक्रि सेल्स सेल "
+        "विक्रय വിൽപ്പന വില്പന വിൽപന വില്‍പ്പന കച്ചവടം സെയിൽ സെയിൽസ് സെയില്സ് "
+        "vilpana vilppana kachavadam".split()
+    ) or re.search(
+        r"വിൽ(?:പ്പ|പ)നയ|സെയിൽസി|സെയിൽസു|കച്ചവടത്ത|"
+        r"\bhow much (?:did (?:we|i) sell|(?:was |have we )?sold)\b",
+        text,
+    )
+    if read_only and words.intersection("bika becha बेचा बिका വിറ്റു vittu".split()):
+        sale = True
+    brief = words.intersection(
+        "summary summarize summarise brief overview report हिसाब सारांश रिपोर्ट കണക്ക് "
+        "ചുരുക്കം റിപ്പോർട്ട് kanakku".split()
+    )
+    if not sale and not (today and brief):
+        return None
+    if any(
+        re.search(rf"\b(?:{_TOPICS[t]})\b", text) for t in ("pickups", "requests", "slow", "top")
+    ):
+        return None
+    other = "stock expiry price inventory restock shopping credit profit"
+    if "sale price" in text or not sale and words.intersection(other.split()):
+        return None
+    if text in _LABEL_QUERIES:
+        return None
+    if re.match(
+        r"^(?:(?:please|pls|kindly) )?(?:sale|sell|sold|bill|add|record|remove|change|set|undo)\s+",
+        text,
+    ) and not (today or brief or read_only):
+        return None
+    unsupported = (
+        "yesterday yesterday's tomorrow yearly year annual quarter quarterly monday tuesday "
+        "wednesday thursday friday saturday sunday kal कल परसों ഇന്നലെ ഇന്നലത്തെ innale നാളെ"
+    )
+    if words.intersection(unsupported.split()):
+        raise _Unclear("Choose today, the last 7 days or the last 30 days.")
+    week = re.search(r"\b(?:weekly|week|7 days|seven days|hafte|hafta)\b|सप्ताह|हफ्त|ആഴ്ച", text)
+    month = re.search(r"\b(?:monthly|month|30 days|thirty days|mahina|mahine)\b|महीन|माह|മാസ", text)
+    if sum(map(bool, (today, week, month))) > 1 or re.search(
+        r"\d|₹|\bdays\b", re.sub(r"\b(?:7|30|seven|thirty) days\b", "", text)
+    ):
+        raise _Unclear("Ask for one sales period at a time: today, 7 days or 30 days.")
+    if re.search(r"\b(?:add|edit|log|delete|undo|set|change|record|paid|received)\b", text):
+        raise _Unclear("Ask for a sales report separately from a change.")
+    profit = re.search(rf"\b(?:{_TOPICS['profit']})\b", text)
+    result = {"type": "query", "topic": "profit" if profit else "revenue"}
+    if today or week or month:
+        result["period"] = "month" if month else "week" if week else "day"
+    return result
+
+
+def _parse(text: str, cat: _Catalog, *, read_only=False) -> dict | None:
+    normalized = _normalize(text)
+    if report := questions.local(_digits(text), cat, read_only, _query_item):
+        return report
+    if restock := _monthly_restock(text, normalized, cat):
+        return restock
+    if sold := sold_query(normalized, cat):
+        if sold["type"] == "clarify":
+            activity.intent("units")
+        return sold
+    if report := _sales_question(text, read_only):
+        return report
+    text = normalized
     text = re.sub(r"^(?:please |pls |kindly )| (?:please|pls)$", "", text)
     if text in {"undo", "undo last", "undo last action", "undo last sale", "undo that"}:
+        if read_only:
+            raise _Unclear("Give an explicit undo command to review the last change.")
         return {"type": "undo"}
     if re.fullmatch(
         r"yes|yeah|paid|ok(?:ay)?|haan|save|no|confirm|cancel|done|हाँ|हां|जी", text
@@ -595,6 +802,8 @@ def _parse(text: str, cat: _Catalog) -> dict | None:
         raise _Unclear("Please give one clear quantity and product for each item.")
     if re.search(r"(?:^|[\s₹])[-−]\s*\d", text):
         raise _Unclear("Please use positive quantities and amounts.")
+    if read_only:
+        return _query(text, cat)
     if len(re.findall(r"\b(?:cash|upi)\b", text)) > 1:
         raise _Unclear("Use one payment method, plus any remaining credit.")
     return _accounts(text, cat) or _inventory(text, cat) or _sale(text, cat) or _query(text, cat)
@@ -759,13 +968,82 @@ def _validate(action: dict, cat: _Catalog, text: str) -> dict:
         resolved = {line["item"] for line in action["items"]}
         remaining = wording
         for name in sorted(cat.names, key=len, reverse=True):
-            remaining, count = re.subn(rf"(?<!\w){re.escape(name)}(?!\w)", " ", remaining)
+            remaining, count = remove_label(remaining, name)
             if count and cat.item(name) not in resolved:
                 raise _Unclear("Check the order. I could not match all the products.")
     return action
 
 
-def _model(text: str, cat: _Catalog, key: str, charge: Charge) -> dict:
+def product_followup(text, context, products):
+    match = re.fullmatch(
+        r"(?:(?:and|what about|how about|what about the|only|just|और|അപ്പോൾ|പിന്നെ) )?"
+        r"(.+?)(?: മാത്രം| का क्या| ആണെങ്കിലോ)?",
+        text,
+    )
+    if not match or context.kind in {"bills", "out"}:
+        return None
+    try:
+        item = _Catalog(products, []).item(match[1])
+    except _Unclear as exc:
+        return questions.clarify(str(exc))
+    if not item:
+        return None
+    topic = context.kind
+    if context.metric == "profit":
+        topic = "profit"
+    if topic not in {"stock", "inventory", "restock", "profit"}:
+        topic = "units"
+    return {"type": "query", "topic": topic, "period": context.period, "item": item}
+
+
+def _report(raw, cat, text):
+    if (
+        not isinstance(raw, dict)
+        or raw.get("type") != "query"
+        or set(raw) - set(questions.SCHEMA["properties"])
+    ):
+        raise _Unclear(questions.GUIDE)
+    topic = raw.get("topic")
+    if topic not in questions.TOPICS or raw.get("period", "day") not in (
+        "day",
+        "week",
+        "month",
+        "yesterday",
+    ):
+        raise _Unclear(questions.GUIDE)
+    if raw.get("view", "auto") not in ("auto", "trend", "compare", "breakdown"):
+        raise _Unclear(questions.GUIDE)
+    if not questions.matches_window(questions.clean(_normalize(text)), raw):
+        raise _Unclear(questions.WINDOW)
+    if raw.get("item") == "ALL":
+        del raw["item"]
+    if "item" in raw:
+        if topic not in questions.PRODUCT or not isinstance(raw["item"], str):
+            raise _Unclear(questions.PACK)
+        if not remove_label(_normalize(text), _normalize(raw["item"]))[1]:
+            raise _Unclear(questions.PACK)
+        raw["item"] = cat.item(raw["item"])
+        if not raw["item"]:
+            raise _Unclear(questions.PACK)
+    if _query_item(text, cat) != raw.get("item") or not questions._check_product(
+        questions.clean(text), raw.get("item"), cat
+    ):
+        raise _Unclear(questions.PACK)
+    if topic == "units" and not raw.get("item"):
+        raise _Unclear(questions.PACK)
+    credit = questions.credit_question(questions.clean(text), cat)
+    if credit and credit.get("topic") == "credit" and any(
+        key in credit for key in ("customer", "supplier", "scope")
+    ):
+        if topic != "credit":
+            raise _Unclear("Do you mean current balances or credit sales during a period?")
+        return credit
+    if credit and credit["type"] == "clarify" and topic == "credit":
+        raise _Unclear(credit["message"])
+    return raw
+
+
+def _model(text: str, cat: _Catalog, key: str, charge: Charge, read_only=False) -> dict:
     words = set(_normalize(text).split())
 
     def score(p):
@@ -777,23 +1055,35 @@ def _model(text: str, cat: _Catalog, key: str, charge: Charge) -> dict:
         for p in sorted(cat.products, key=score, reverse=True)[:25]
     ]
     user = json.dumps(
-        {"command": text, "catalogue": candidates, "today": _today().isoformat()},
+        {
+            "command": text,
+            "catalogue": [] if read_only else candidates,
+            "today": _today().isoformat(),
+        },
         ensure_ascii=False,
     )
     payload = {
         "model": "sarvam-105b",
         "temperature": 0,
         "reasoning_effort": None,
-        "max_tokens": 700,
-        "messages": [{"role": "system", "content": _PROMPT}, {"role": "user", "content": user}],
+        "max_tokens": 128 if read_only else 700,
+        "messages": [
+            {"role": "system", "content": questions.PROMPT if read_only else _PROMPT},
+            {"role": "user", "content": user},
+        ],
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": "shop_intent", "strict": True, "schema": _SCHEMA},
+            "json_schema": {
+                "name": "shop_report" if read_only else "shop_intent",
+                "strict": True,
+                "schema": questions.SCHEMA if read_only else _SCHEMA,
+            },
         },
     }
     # Reserve conservatively for input bytes, message framing and the full output allowance.
     budget = math.ceil(
-        (len(json.dumps(payload, ensure_ascii=False).encode()) + 256) / 1000 + 700 / 400
+        (len(json.dumps(payload, ensure_ascii=False).encode()) + 256) / 1000
+        + payload["max_tokens"] / 400
     )
     data = _post("v2/chat/completions", key, charge, budget, json=payload)
     try:
@@ -801,7 +1091,7 @@ def _model(text: str, cat: _Catalog, key: str, charge: Charge) -> dict:
         if choice.get("finish_reason", "stop") != "stop":
             raise _Unclear(_CLARIFY)
         raw = json.loads(choice["message"]["content"])
-        return _validate(raw, cat, text)
+        return _report(raw, cat, text) if read_only else _validate(raw, cat, text)
     except (
         AttributeError,
         ValueError,
@@ -815,23 +1105,60 @@ def _model(text: str, cat: _Catalog, key: str, charge: Charge) -> dict:
 
 
 def interpret(
-    text: str, lang: str, products: list[dict], accounts: list[dict], key: str, charge: Charge
+    text: str,
+    lang: str,
+    products: list[dict],
+    accounts: list[dict],
+    key: str,
+    charge: Charge,
+    *,
+    report_resolver=None,
+    force_report=False,
 ) -> dict:
     code = _code(lang)
     if not text.strip() or len(text) > 2000:
         raise ValueError("Enter a short shop command.")
     cat = _Catalog(products, accounts)
     try:
-        local = _parse(text, cat)
+        read_only = _question(text)
+
+        def resolve():
+            return report_resolver(lambda: _model(text, cat, key, charge, True))
+
+        if report_resolver and (
+            force_report
+            or (read_only or not re.search(r"\d", text))
+            and questions.complex_request(text)
+        ):
+            read_only = True
+            return resolve()
+        try:
+            local = _parse(text, cat, read_only=read_only)
+        except _Unclear as exc:
+            if read_only and report_resolver and str(exc) == _CLARIFY:
+                return resolve()
+            raise
         if local:
+            if read_only and report_resolver and questions.uncertain(text, local):
+                return resolve()
             return local
+        if read_only and report_resolver:
+            return resolve()
         if not key:
             raise _Unclear(_CLARIFY)
         if code.split("-")[0] not in DIRECT:
             text = translate(text, code, "en", key, charge)
-            local = _parse(text, cat)
+            read_only = read_only or _question(text)
+            local = _parse(text, cat, read_only=read_only)
             if local:
                 return local
-        return _model(text, cat, key, charge)
+        result = _model(text, cat, key, charge, read_only)
+        if read_only and result["type"] != "query":
+            raise _Unclear(
+                "That sounded like a question. Ask for a report or give a separate command."
+            )
+        return result
     except _Unclear as exc:
-        return {"type": "clarify", "message": str(exc)}
+        return questions.clarify(
+            questions.GUIDE if read_only and str(exc) == _CLARIFY else str(exc)
+        )
