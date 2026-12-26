@@ -16,9 +16,19 @@ type Units = {
   unit: string
   sold: number
 }
-export type ReportInsight = { series: Series } & (Daily | Units | { kind: 'restock'; days: 1 | 7 | 30 })
+export type ForecastQuality = {
+  method: 'average' | 'weekday' | 'recent' | 'none'
+  days: number
+  checks: number
+  mae: number | null
+  baselineMae: number | null
+}
+export type ReportInsight = { series: Series } & (
+  Daily | Units | { kind: 'restock'; days: 1 | 7 | 30; quality?: ForecastQuality[] }
+)
 
 export type Goods = {
+  labels?: string[]
   photo?: string | null
   id: string
   name: string
@@ -158,6 +168,12 @@ export type Action =
   | { type: 'undo' | 'reset' }
 export type Tab = 'bill' | 'stock' | 'credit' | 'today'
 export type Plan = {
+  form?: {
+    facts: string[]
+    fields: { type: 'number' | 'text'; label: string; min?: number; max?: number; step?: number }[]
+  }
+  destination?: 'orders'
+
   receipt?: string
   insight?: ReportInsight
   route?: 'local' | 'model' | 'remembered'
@@ -174,7 +190,7 @@ export type Plan = {
     period: Period | 'yesterday'
     horizon?: 1
   }
-  stockRows?: { name: string; unit: string; available: number; buy: number | null; days: number; sold: number }[]
+  stockRows?: { name: string; unit: string; available: number; buy: number | null; days: number; sold: number; forecast?: ForecastQuality }[]
   speech?: { text: string; lang: string; expires: number; signature: string }
   original?: string
   kind: 'review' | 'answer' | 'clarify' | 'choice' | 'guide'
