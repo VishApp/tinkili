@@ -1,5 +1,4 @@
 import { localeOptions } from '../shared/languages.ts'
-import { groceries } from '../shared/groceries.ts'
 import { shopText } from '../shared/shopText.ts'
 import type { Goods } from '../shared/model'
 
@@ -14,40 +13,12 @@ const normalize = (q: string) =>
     .replace(/(\d)\s+(ml|kg|g|l)\b/gu, '$1$2')
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim()
-const terms: Record<string, string[]> = {
-  milk: ['doodh', 'paal', 'dudh', 'പാലും', 'പാലിന്റെ', 'പാലിന്'],
-  bread: ['ബ്രഡ്', 'ബ്രെഡും', 'ബ്രഡും', 'ബ്രെഡിന്റെ'],
-  eggs: ['egg', 'anda', 'ande', 'മുട്ടയും', 'മുട്ടയുടെ'],
-  rice: ['ചോറ്', 'അരി', 'അരിയുടെ', 'चावल', 'chawal'],
-  tea: ['ചായ', 'ചായപ്പൊടി', 'चाय', 'chai'],
-  oil: ['വെളിച്ചെണ്ണ', 'नारियल तेल', 'coconut oil', 'oil'],
-  biscuits: ['ബിസ്കറ്റ്', 'बिस्कुट', 'biscuit'],
-  tomato: ['tomato', 'തക്കാളി', 'टमाटर'],
-  banana: ['banana', 'പഴം', 'केला'],
-  potato: ['potato', 'ഉരുളക്കിഴങ്ങ്', 'आलू'],
-  onion: ['onion', 'സവാള', 'प्याज'],
-  salt: ['ഉപ്പ്', 'नमक'],
-  sugar: ['പഞ്ചസാര', 'चीनी'],
-  bun: ['bun', 'buns', 'milk bun'],
-  cake: ['cake'],
-}
-const nearbyLabels = new Set<string>()
-const naturalNames = new Set<string>()
-const originalNames = new Map(groceries.map(([id, name]) => [id, normalize(name)]))
-for (const l of localeOptions) {
-  const t = shopText(l.id)
-  nearbyLabels.add(normalize(t('Nearby stores')))
-  for (const [id, name] of groceries) {
-    const term = normalize(t(name))
-    const aliases = (terms[id] ??= [])
-    if (term && !aliases.includes(term)) aliases.push(term)
-    naturalNames.add(term)
-  }
-}
+const translations = localeOptions.map((locale) => shopText(locale.id))
+const nearbyLabels = new Set(translations.map((t) => normalize(t('Nearby stores'))))
 export function isStores(query: string) {
   return (
     nearbyLabels.has(normalize(query)) ||
-    /\b(?:stores?|shops?|kirana|grocers?|supermarkets?|nearby|near me|paas|dukaane?|dukaans?|green basket|nila bakery|daily mart)\b|കടകൾ|കടകള|കടയുണ്ടോ|സ്റ്റോർ|അടുത്തുള്ള|ദുകാൻ|दुकान|स्टोर|आसपास|नज़दीक|கடைகள்|அருகில்|দোকান|ಅಂಗಡಿ|దుకాణ|દુકાન|دکان/iu.test(
+    /\b(?:stores?|shops?|kirana|grocers?|supermarkets?|nearby|near me|paas|dukaane?|dukaans?)\b|കടകൾ|കടകള|കടയുണ്ടോ|സ്റ്റോർ|അടുത്തുള്ള|ദുകാൻ|दुकान|स्टोर|आसपास|नज़दीक|கடைகள்|அருகில்|দোকান|ಅಂಗಡಿ|దుకాణ|દુકાન|دکان/iu.test(
       normalize(query),
     )
   )
@@ -77,7 +48,7 @@ export function customerView(query: string) {
 // Quantity words occur in questions, order IDs, dates and instructions to remove items.
 const readOnly = [
   /\b(?:how|what|when|who|where|which|why|know|prices?|find|stock|costs?|available|availability|is|are|was|were|did|does|have|show|check|compare|tell|do (?:you|we|i|they)|kya|kitn[aei]|ethra)\b/iu,
-  /\b(?:no|not|never|without|except|don['’]?t|instead|maybe|either|or|nahi|mat|cancel|remove|delete|change|replace|edit|undo|set|confirm)\b/iu,
+  /\b(?:no|not|never|without|except|from|don['’]?t|instead|maybe|either|or|nahi|mat|cancel|remove|delete|change|replace|edit|undo|set|confirm)\b/iu,
   /\b(?:sold|sell|sales?|bought|bill|profit|revenue|received|restock|checkout|place|orders?|ordered|deliver\w*|pickup|pay|paid|credit|cash|upi|refund)\b/iu,
   /\b(?:today|yesterday|tomorrow|last|days?|weeks?|months?|aaj|kal)\b|[₹؟]|(?:^|[\s,])[-−]\s*\p{N}|\p{N}[/:\-]\p{N}/iu,
   /വില|എത്ര|ഉണ്ടോ|ലഭ്യമാണോ|വേണ്ട|അല്ല|ഒഴിവാ|ഇല്ല|നാളെ|ഇന്നലെ|कीमत|दाम|कितन|मिलेगा|क्या|नहीं|नही|हटाओ|मत |वापस|விலை|கிடைக்குமா|உள்ளதா|வேண்டாம்|ಇದೆಯಾ|ಬೆಲೆ|ಬೇಡ|আছে কি|দাম|ధర|ఉందా|મળશે|ભાવ|हवा आहे का|आहे का|قیمت/u,
@@ -85,9 +56,11 @@ const readOnly = [
 const positiveRequest =
   /^(?:please )?(?:(?:can|could) i (?:get|have|order)|(?:can|could|would) you (?:please )?add|(?:buy|order)(?= (?:\p{N}|one |two |three |four |five |six |seven |eight |nine |ten )))\s+/iu
 
-export function listRequest(query: string) {
+export function listRequest(query: string, products: Goods[] = []) {
   const q = query.normalize('NFC').trim().replace(/\s+/g, ' ')
-  if (naturalNames.has(normalize(q)) || isStores(q) || customerView(q)) return false
+  if (!q || isStores(q) || customerView(q)) return false
+  const label = normalize(q)
+  if (products.some((p) => productLabels(p).includes(label))) return false
   const direct = q.replace(positiveRequest, '')
   if (readOnly.some((pattern) => pattern.test(direct))) return false
   if (/[?？]/.test(q) && direct === q && !/തരാമോ[?？]$/u.test(q)) return false
@@ -98,17 +71,24 @@ export function listRequest(query: string) {
 }
 function productLabels(p: Goods) {
   const name = normalize(p.name)
-  if (originalNames.get(p.id) === name) return terms[p.id]
+  const labels = new Set([name, ...(p.labels ?? []).map(normalize)])
+  if (p.labels?.length) {
+    for (const t of translations) labels.add(normalize(t(p.name)))
+  }
   const base = name.replace(/ \d+(?:ml|kg|g|l)$/u, '')
-  return base === name ? [name] : [name, base, name.slice(base.length + 1) + ' ' + base]
+  if (base !== name) {
+    labels.add(base)
+    labels.add(name.slice(base.length + 1) + ' ' + base)
+  }
+  return [...labels].filter(Boolean)
 }
 
 export function matches(products: Goods[], input: string) {
   const q = normalize(input.replace(/[,;&+]/gu, ' and '))
   if (!q) return products
   const labels = products.map(productLabels)
-  // Consume specific product names first. A search for milk buns must not suggest plain milk.
-  const candidates = new Set([...Object.values(terms).flat(), ...labels.flat()])
+  // Match the longest catalogue labels first so a compound name consumes its shorter prefix.
+  const candidates = new Set(labels.flat())
   const found = new Map<string, Set<string>>()
   let text = ' ' + q + ' '
   for (const label of [...candidates]
@@ -124,6 +104,14 @@ export function matches(products: Goods[], input: string) {
         /(?:^| )(\d+(?:ml|kg|g|l))(?: (?:bottles?|packets?|packs?))?(?: of)? $/u,
       )?.[1]
       const suffix = after.match(/^ (\d+(?:ml|kg|g|l))(?: |$)/u)?.[1]
+      // Avoid suggesting part of an unlisted compound product as a substitute.
+      const trailing = after.trim()
+      if (
+        /^[a-z]+$/iu.test(trailing) &&
+        !unitTerms.has(trailing) &&
+        !readOnly.some((pattern) => pattern.test(trailing))
+      )
+        break
       sizes.add(prefix ?? suffix ?? '')
       found.set(label, sizes)
       // Keep offsets stable, including when another product contains the same word.
@@ -153,6 +141,7 @@ const unitWords: Record<string, string[]> = {
   box: ['box', 'boxes'],
   bottle: ['bottle', 'bottles'],
 }
+const unitTerms = new Set(Object.values(unitWords).flat())
 const countWords = new Map<string, number>()
 for (const words of [
   'two three four five six seven eight nine ten eleven twelve',
@@ -187,7 +176,7 @@ export function sameName(name: string, query: string) {
   return q.length > 0 && (q.includes(shop) || (!isStores(q) && shop.includes(q)))
 }
 
-export function comparisonText(query: string) {
+export function comparisonText(query: string, products: Goods[] = []) {
   const direct = query
     .trim()
     .replace(
@@ -195,5 +184,5 @@ export function comparisonText(query: string) {
       '',
     )
   const text = direct === query.trim() ? direct : direct.replace(/[?？]$/, '')
-  return listRequest(text) ? text : ''
+  return listRequest(text, products) ? text : ''
 }
