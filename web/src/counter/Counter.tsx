@@ -11,6 +11,7 @@ import {
   propose,
   hear,
   confirmPlan,
+  discardPlan,
   message,
   refresh,
   CounterError,
@@ -38,7 +39,7 @@ import { Spoken } from './Spoken'
 import { ReportChart, RememberReport } from './ReportTools'
 import { InventoryTable, ReportVisual } from './ReportVisual'
 import { Bill, Waiting } from './Bills'
-import { Home, Inventory } from './Inventory'
+import { Home, Inventory, type InventoryRoute } from './Inventory'
 import { Credit, Reports, History } from './Records'
 
 const tabs: [Tab, SymbolName, string][] = [
@@ -74,7 +75,7 @@ function section(page: Screen): Tab | undefined {
       return 'stock'
   }
 }
-function panel(route: Route) {
+function panel(route: InventoryRoute) {
   if (route.page === 'waiting') return <Waiting />
   if (route.page === 'activity') return <History />
   switch (section(route.page)) {
@@ -119,8 +120,8 @@ export function Counter({
   const key = 'tinkili-bills-1-' + shop.shopId
   const receiptKey = key + '-confirming'
   const [drawer, setDrawer] = useState(() => restore(key))
-  const [route, navigate] = useState<Route>({ page: inbox && initial.demo ? 'orders' : 'home' })
-  const [result, display] = useState<(Plan & { text?: string; question?: string; inputLang?: string | null; saved?: boolean; byVoice?: boolean; resume?: Plan }) | null>(() =>
+  const [route, navigate] = useState<InventoryRoute>({ page: inbox && initial.demo ? 'orders' : 'home' })
+  const [result, display] = useState<(Plan & { text?: string; editText?: string; question?: string; inputLang?: string | null; saved?: boolean; byVoice?: boolean; resume?: Plan }) | null>(() =>
     unfinished(receiptKey),
   )
   const [retry, hold] = useState(Boolean(result?.token))
@@ -130,6 +131,7 @@ export function Counter({
   const [hidden, hide] = useState(!initial.demo)
   const [busy, pending] = useState(false)
   const lock = useRef(false)
+  const [recording, setRecording] = useState(false)
   const [transcribing, voiceBill] = useState<number>()
   const [online, connect] = useState(navigator.onLine)
   const { t, english, locale } = useWords()
@@ -149,7 +151,6 @@ export function Counter({
   useLayoutEffect(forget, [draft.id, shop.shopId, locale.id, speech])
   useLayoutEffect(() => {
     if (!result) return
-    if (result.kind === 'clarify' && !result.context && result.tab !== 'credit') return
     const value = result.context ?? result.insight
     prior.current = value && !result.saved && !result.action && !result.token
       ? { value, until: Date.now() + 3 * 60_000 }
@@ -191,18 +192,28 @@ export function Counter({
       savingError(true)
     }
   }
-  function open(page: Screen, id?: string, period?: Route['period'], keepReport = false) {
+  function dismiss(keepReport = false) {
     at.current++
     if (!keepReport) forget()
-    navigate({ page, id, period })
     display(null)
     warn('')
   }
+  function cancelReview() {
+    const token = result?.receipt ?? result?.token
+    dismiss()
+    if (!token || result?.saved) return
+    const visit = at.current
+    void discardPlan(token).catch((error) => {
+      if (visit === at.current) problem(error)
+    })
+  }
+  function open(page: Screen, id?: string, period?: Route['period'], keepReport = false) {
+    dismiss(keepReport)
+    navigate({ page, id, period })
+  }
   function editGuidedProduct(product: Plan['guide']) {
-    at.current++
+    dismiss()
     navigate({ page: 'new', id: product?.name, product })
-    display(null)
-    warn('')
   }
   function problem(error: unknown) {
     warn(message(error))
@@ -231,28 +242,35 @@ export function Counter({
       })
     open('bill')
   }
-  function enqueue(origin: Draft, text: string) {
+  function isCurrent(origin: Draft, visit: number) {
+    const bill = active(current.current)
+    return visit === at.current && origin.id === bill.id && origin.version === bill.version
+  }
+  function parkLateSpeech(origin: Draft, text: string, sale = false) {
+    if (origin.id === current.current.active || result?.receipt || result?.guide) return
+    if (!sale && (page !== 'bill' || result)) return
     const old = current.current.drafts.find((d) => d.id === origin.id)
-    if (!old) return
-    mutate({ pendingText: text }, old)
-    warn('Bill ' + old.id + ' has a new transcript. Review it before adding items.')
+    if (old && !old.pendingText) mutate({ pendingText: text }, old)
   }
   async function failure(error: unknown) {
     if (error instanceof CounterError && error.status === 409) {
-      display(null)
+      dismiss()
+      const visit = at.current
       try {
-        setShop(await refresh())
+        const updated = await refresh()
+        setShop((shop) => updated.revision >= shop.revision ? updated : shop)
       } catch (e) {
-        problem(e)
+        if (visit === at.current) problem(e)
         return
       }
+      if (visit !== at.current) return
     }
     problem(error)
   }
   function voiceProblem(error: unknown) {
-    if ((result?.kind === 'answer' && !result.saved) || (!result && page === 'today')) {
+    if ((result && !result.saved && result.kind !== 'guide') || (!result && page === 'today')) {
       warn('')
-      display({ kind: 'clarify', title: t('Try again'), lines: [message(error)] })
+      display({ kind: 'clarify', title: t('Try again'), lines: [message(error)], receipt: result?.receipt })
     } else problem(error)
   }
   async function review(
@@ -264,7 +282,9 @@ export function Counter({
   ) {
     if (lock.current) return
     lock.current = true
-    const visit = at.current
+    const visit = ++at.current
+    const receipt = typeof input === 'string' && !result?.saved && !reconsider
+      ? result?.receipt : undefined
     const selected = typeof input === 'string' && origin.sale.items.length ? origin.sale : undefined
     pending(true)
     warn('')
@@ -274,37 +294,21 @@ export function Counter({
         input, locale.id, latestRevision.current, selected, inputLang,
         prior.current && prior.current.until > Date.now() ? prior.current.value : undefined,
         reconsider,
-        result?.guide ?? (
+        receipt ? undefined : result?.guide ?? (
           result?.resume?.guide?.name && typeof input === 'string' && /[\p{Nd}₹]/u.test(input)
             && prior.current?.value?.kind !== 'credit' && (prior.current?.until ?? 0) > Date.now()
             ? result.resume.guide : undefined
         ),
         speech,
+        receipt,
       )
-      const old = current.current.drafts.find((d) => d.id === origin.id)
-      if (!old) return
-      if (
-        old.version !== origin.version ||
-        visit !== at.current ||
-        old.id !== current.current.active
-      ) {
-        if (spoken && typeof input === 'string') enqueue(origin, input)
+      if (!isCurrent(origin, visit)) {
+        if (spoken && typeof input === 'string' && plan.action?.type === 'sale')
+          parkLateSpeech(origin, input, true)
         return
       }
-      if (plan.kind === 'clarify') {
-        if (plan.tab === 'credit') {
-          if (!spoken && typeof input === 'string') mutate({ text: '' })
-          display({ ...plan, byVoice: spoken, resume: result?.kind === 'guide' ? result : result?.resume, inputLang })
-          return
-        }
-        if (spoken && typeof input === 'string') {
-          if (origin.text && !(result?.kind === 'clarify' && result.text === origin.text))
-            enqueue(origin, input)
-          else mutate({ text: input })
-        }
-        if (typeof input === 'string' && (spoken || result?.kind === 'answer' || page === 'today')) {
-          display({ ...plan, text: input })
-        } else warn(plan.lines.join(' ') || plan.title)
+      if (plan.kind === 'clarify' && typeof input !== 'string') {
+        warn(plan.lines.join(' ') || plan.title)
         return
       }
       const sale = plan.action?.type === 'sale' ? { ...plan.action } : undefined
@@ -312,45 +316,37 @@ export function Counter({
         sale.customer =
           shop.accounts.find((a) => a.kind === 'customer' && a.id === sale.customer)?.name ??
           sale.customer
-      if (sale || typeof input === 'string') {
-        const clear = !spoken || (result?.kind === 'clarify' && origin.text === result.text)
-        mutate({ ...(sale && { sale }), ...(typeof input === 'string' && clear && { text: '' }) })
-      }
+      const typed = typeof input === 'string' && !spoken && !reconsider &&
+        (origin.text.trim() === input || result?.editText === input)
+      const clear = typed && result?.editText == null && origin.text
+      if (sale || clear) mutate({ ...(sale && { sale }), ...(clear && { text: '' }) })
       if (sale) navigate({ page: 'bill' })
       display({
         ...plan,
+        receipt: plan.receipt ?? (plan.kind === 'clarify' && !plan.context ? receipt : undefined),
+        editText: typed && plan.kind === 'clarify' && !plan.context && !receipt ? input : undefined,
         byVoice: spoken,
-        resume: plan.kind === 'answer' && !plan.cancelled
+        resume: (plan.kind === 'answer' || plan.kind === 'clarify') && !plan.cancelled && !receipt
           ? (result?.kind === 'guide' ? result : result?.resume)
           : undefined,
         question: plan.kind === 'answer' && typeof input === 'string' ? input : undefined,
         inputLang,
         text:
           typeof input === 'string' &&
+          plan.tab !== 'credit' &&
           (!spoken || !inputLang || inputLang.split('-')[0] === locale.id)
             ? input
             : undefined,
       })
     } catch (error) {
-      if (spoken && typeof input === 'string') {
-        const bill = active(current.current)
-        if (
-          error instanceof CounterError &&
-          error.aiLimited &&
-          visit === at.current &&
-          bill.id === origin.id &&
-          bill.version === origin.version &&
-          !bill.text
-        )
-          mutate({ text: input })
-        else enqueue(origin, input)
-      }
-      await failure(error)
-      if (typeof input === 'string' && visit === at.current &&
-          (result?.kind === 'answer' || page === 'today')) {
-        warn('')
-        display({ kind: 'clarify', text: input, title: t('Try again'), lines: [message(error)] })
-      }
+      if (!isCurrent(origin, visit)) return
+      if (typeof input !== 'string' || (error instanceof CounterError && error.status === 409))
+        await failure(error)
+      else display({
+        kind: 'clarify', title: t('Try again'), lines: [message(error)], text: input,
+        editText: !origin.text || result?.editText != null ? input : undefined,
+        guide: result?.guide, receipt,
+      })
     } finally {
       pending(false)
       lock.current = false
@@ -363,23 +359,16 @@ export function Counter({
     const visit = at.current
     try {
       const { text, lang } = await hear(data, speech)
-      if (
-        current.current.active !== origin.id ||
-        active(current.current).version !== origin.version ||
-        lock.current ||
-        visit !== at.current
-      ) {
-        enqueue(origin, text)
-      } else await review(text, origin, true, lang)
+      if (!isCurrent(origin, visit) || lock.current) parkLateSpeech(origin, text)
+      else await review(text, origin, true, lang)
     } catch (error) {
-      if (visit === at.current && active(current.current).version === origin.version)
-        voiceProblem(error)
+      if (isCurrent(origin, visit)) voiceProblem(error)
     } finally {
       voiceBill(undefined)
     }
   }
   async function confirm() {
-    if (!result?.token || lock.current) return
+    if (!result?.token || lock.current || recording || transcribing !== undefined) return
     lock.current = true
     pending(true)
     warn('')
@@ -405,7 +394,7 @@ export function Counter({
       if (type === 'reset') save(fresh())
       resolved()
       navigate({ page: 'home' })
-      display({ ...result, token: undefined, kind: 'answer', saved: true })
+      display({ ...result, token: undefined, receipt: undefined, kind: 'answer', saved: true })
     } catch (error) {
       if (error instanceof CounterError && error.status >= 400 && error.status < 500) resolved()
       await failure(error)
@@ -450,6 +439,7 @@ export function Counter({
   }
   const isHome = !result && page === 'home'
   const isReview = result?.kind === 'review'
+  const editor = result?.editText ?? draft.text
   const singleBalance = result?.context?.kind === 'credit' && result.context.account &&
     result.kind === 'answer' && result.lines.length === 1
   const undoable = result?.saved && shop.canUndo
@@ -475,10 +465,8 @@ export function Counter({
         lang={locale.id}
         onKeyDown={(e) => {
           if (!busy && !retry && e.key === 'Escape') {
-            if (result) {
-              forget()
-              display(null)
-            } else open('home')
+            if (result) cancelReview()
+            else open('home')
           }
         }}
       >
@@ -487,18 +475,29 @@ export function Counter({
           blocked={retry}
           forget={forget}
           page={page}
+          turn={at.current}
+          value={editor}
+          recording={setRecording}
           language={(id) => {
             if (id !== locale.id && !retry && !result?.token) display(null)
             switchLanguage(locales[id])
             at.current++
           }}
           input={(text) => {
-            mutate({ text })
-            if (isReview || result?.choices) display(null)
             warn('')
+            if (result?.receipt) {
+              at.current++
+              display(isReview
+                ? { kind: 'guide', title: result.title, lines: result.lines, receipt: result.receipt, editText: text }
+                : { ...result, editText: text })
+              return
+            }
+            mutate({ text })
+            if (result?.editText && result.guide) display({ ...result, editText: undefined })
+            else if (isReview || result?.choices || result?.editText) display(null)
           }}
           submit={() => {
-            if (draft.text.trim()) void review(draft.text.trim())
+            if (editor.trim()) void review(editor.trim())
           }}
           voice={record}
           listening={transcribing !== undefined}
@@ -533,7 +532,7 @@ export function Counter({
               Working…
             </div>
           )}
-          {draft.pendingText && !retry && (
+          {page === 'bill' && draft.pendingText && !retry && !result && !busy && (
             <div className="noterow">
               <p>
                 Bill {draft.id} · “{draft.pendingText}”
@@ -554,7 +553,7 @@ export function Counter({
           <div
             className="stack content"
             hidden={Boolean(result) || (page === 'today' && (busy || transcribing === draft.id))}
-            key={page + '-' + (route.id ?? '') + (route.product ? JSON.stringify(route.product) : '')}
+            key={page + '-' + (route.id ?? '') + JSON.stringify(route.product ?? route.received ?? null)}
           >
             {page === 'discard' ? (
               <>
@@ -595,11 +594,7 @@ export function Counter({
                   <button
                     className="link"
                     disabled={busy}
-                    onClick={() => {
-                      forget()
-                      display(null)
-                      warn('')
-                    }}
+                    onClick={cancelReview}
                   >
                     {isReview || result.kind === 'guide' ? t('Cancel') : t('Back')}
                   </button>
@@ -702,8 +697,8 @@ export function Counter({
                   {(['day', 'week', 'month'] as const).map((period) => (
                     <button
                       key={period}
-                      aria-pressed={result.context?.kind !== 'stock' && period === result.period}
-                      disabled={busy || (result.context?.kind !== 'stock' && period === result.period)}
+                      aria-pressed={!result.context?.horizon && result.context?.kind !== 'stock' && period === result.period}
+                      disabled={busy || (!result.context?.horizon && result.context?.kind !== 'stock' && period === result.period)}
                       onClick={() => review({
                         type: 'query', topic: 'inventory', period,
                         ...(result.context?.item ? { item: result.context.item } : {}),
@@ -766,7 +761,11 @@ export function Counter({
                         editGuidedProduct(result.action)
                         return
                       }
-                      display(null)
+                      dismiss()
+                      if (result.action?.type === 'receive') {
+                        navigate({ page: 'receive', id: result.action.item, received: result.action })
+                        return
+                      }
                       if (result.text && result.action?.type !== 'sale')
                         mutate({ text: result.text })
                     }}
@@ -774,7 +773,7 @@ export function Counter({
                     {t('Edit')}
                   </button>
                 )}
-                <button className="action" disabled={busy} onClick={confirm}>
+                <button className="action" disabled={busy || recording || transcribing !== undefined} onClick={confirm}>
                   <Icon name="tick" size={18} />
                   {retry ? (busy ? 'Saving…' : 'Retry save') : english ? 'Confirm' : t('Save')}
                 </button>
