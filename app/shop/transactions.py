@@ -4,6 +4,7 @@ import re
 from copy import deepcopy
 from uuid import uuid4
 
+from app.shop import graph
 from app.shop.domain import (
     RuleError,
     account,
@@ -208,7 +209,8 @@ def sale(s, a, day, *, online_prices=None):
     d = s["days"].setdefault(day, daily())
     amount = 0
     lines = []
-    for k, n in items(s, a).items():
+    quantities = items(s, a)
+    for k, n in quantities.items():
         p = s["products"][k]
         price = p["price"] if online_prices is None else online_prices[k]
         value = price * n
@@ -239,6 +241,8 @@ def sale(s, a, day, *, online_prices=None):
     if balance:
         check(a.get("customer"), "Who owes the balance? Add a customer before continuing.")
         acc = account(s, "customer", a["customer"], True)
+        for sku in quantities:
+            graph.linked(s["products"][sku], "creditBills")
         lines.append(f"Credit · {rs(balance)}")
         lines.append(add_debt(acc, day_value(a.get("due"), day), balance))
         key = norm(acc["name"])
@@ -402,6 +406,7 @@ def receive(s, a, day):
         if paid is not None and paid < value:
             check(a.get("supplier"), "Add a supplier for the unpaid amount.")
             acc = account(s, "supplier", a["supplier"], True)
+            graph.linked(p, "supplierCreditDeliveries")
             lines.append(add_debt(acc, day_value(a.get("due"), day), value - paid))
         else:
             check(not a.get("due"), "A paid delivery has no due date.")
@@ -414,6 +419,8 @@ def receive(s, a, day):
             "Enter the unit cost for a supplier delivery.",
         )
         lines.append("Purchase cost unknown")
+    if a.get("supplier"):
+        graph.linked(p, "supplierDeliveries")
     k = p["id"]
     rule = s["shopping"].get(k)
     if rule and not rule["watch"]:
