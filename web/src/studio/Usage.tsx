@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Icon } from './Art'
+import { Icon } from '../shared/Art'
 import './usage.css'
 
 type Stats = {
