@@ -2,6 +2,7 @@ import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { shopText } from './shopText'
 import { Icon } from './Art'
+import { deviceTrial, SpeechEngine } from './SpeechEngine'
 import { locales, localeOptions } from './languages'
 import './language-picker.css'
 
@@ -10,6 +11,8 @@ type Props = {
   speech: string
   onDisplay: (id: string) => void
   onSpeech: (id: string) => void
+  device: boolean
+  onDevice: (enabled: boolean) => void
   disabled?: boolean
   counter?: boolean
 }
@@ -34,7 +37,9 @@ export function replyCode(display: string, speech: string) {
 
 const spokenLocales = new Set('bn en gu hi kn ml mr od pa ta te'.split(' '))
 
-export function LanguagePicker({ display, speech, onDisplay, onSpeech, disabled, counter }: Props) {
+export function LanguagePicker({
+  display, speech, onDisplay, onSpeech, device, onDevice, disabled, counter,
+}: Props) {
   const popup = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const firstTab = useRef<HTMLButtonElement>(null)
@@ -139,7 +144,10 @@ export function LanguagePicker({ display, speech, onDisplay, onSpeech, disabled,
           dir="ltr"
           aria-labelledby={uid + '-heading'}
           onKeyDown={keyboard}
-          onClose={() => trigger.current?.focus({ preventScroll: true })}
+          onClose={() => {
+            setMode('Display')
+            trigger.current?.focus({ preventScroll: true })
+          }}
           onClick={(e) => {
             e.stopPropagation()
             if (e.target === e.currentTarget) e.currentTarget.close()
@@ -184,6 +192,9 @@ export function LanguagePicker({ display, speech, onDisplay, onSpeech, disabled,
                 <div className="reply-settings">
                   <small aria-live="polite" dir="auto">{reply}</small>
                 </div>
+              )}
+              {deviceTrial && mode === 'Speech' && (
+                <SpeechEngine key={speech} speech={speech} device={device} onDevice={onDevice} />
               )}
               <div className="tk-language-search">
                 <svg
