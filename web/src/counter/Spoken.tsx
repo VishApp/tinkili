@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { CounterError, listen } from './api'
-import { Icon } from './Art'
-import { useWords } from './ui'
-import type { Plan } from './model'
+import { CounterError, listen } from '../shared/api'
+import { Icon } from '../shared/Art'
+import { useWords } from '../shared/ui'
+import type { Plan } from '../shared/model'
 import './spoken.css'
 
 const labels: Record<string, string[]> = {
