@@ -14,10 +14,13 @@ PATTERNS = [
     "web/src/*.tsx",
     "web/src/*.css",
     "web/public/*.png",
+    "web/public/pickup-groceries.webp",
+    "web/public/pickup-stores.webp",
     "web/public/*.svg",
     "web/public/*.webmanifest",
     "web/public/*.js",
     "web/index.html",
+    "web/studio.html",
     "web/vite.config.ts",
     "web/tsconfig.json",
     "web/shell.mjs",
@@ -80,10 +83,20 @@ def preflight():
     )
 
 
-def command(settings, version, env_file):
+def command(settings, version, env_file, checkout_version=None):
     project = settings["GOOGLE_CLOUD_PROJECT"]
     if not re.fullmatch("[1-9][0-9]*", version):
         raise ValueError("Enter the numeric version of the tinkili-sarvam secret.")
+    secrets = [f"SARVAM_API_KEY=tinkili-sarvam:{version}"]
+    if checkout_version is not None:
+        if not re.fullmatch("[1-9][0-9]*", checkout_version):
+            raise ValueError("Use a numeric version for the Razorpay Test secrets.")
+        secrets.extend(
+            [
+                f"RAZORPAY_TEST_KEY_ID=tinkili-razorpay-test-id:{checkout_version}",
+                f"RAZORPAY_TEST_KEY_SECRET=tinkili-razorpay-test-secret:{checkout_version}",
+            ]
+        )
     return [
         "gcloud",
         "run",
@@ -102,7 +115,7 @@ def command(settings, version, env_file):
         "--memory=512Mi",
         "--cpu=1",
         f"--env-vars-file={env_file}",
-        f"--set-secrets=SARVAM_API_KEY=tinkili-sarvam:{version}",
+        "--set-secrets=" + ",".join(secrets),
     ]
 
 
@@ -110,6 +123,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path)
     parser.add_argument("--secret-version", default="1")
+    parser.add_argument("--razorpay-test-version")
     parser.add_argument("--deploy-to", metavar="PROJECT_ID")
     opts = parser.parse_args()
     preflight()
@@ -122,7 +136,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "runtime.yaml"
         path.write_text(json.dumps(settings))
-        cmd = command(settings, opts.secret_version, path)
+        cmd = command(settings, opts.secret_version, path, opts.razorpay_test_version)
         if opts.deploy_to is None:
             print("Dry run for", settings["GOOGLE_CLOUD_PROJECT"], "in asia-south1. No deployment.")
             return
