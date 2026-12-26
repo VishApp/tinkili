@@ -2,30 +2,13 @@
 
 import re
 
-from .domain import check, day_after, norm, product
-from .words import remove_label
+from app.assistant.words import remove_label
+from app.shop.domain import check, day_after, norm, product
 
-_PERIODS = {
-    "day": r"\btoday(?:'s)?\b|\baaj\b|आज|ഇന്ന്|ഇന്നത്തെ|ഇന്നെത്ര|\binnu\b",
-    "week": r"\b(?:week|weekly|7 days|hafte|hafta)\b|7 (?:दिन|ദിവസ)|सप्ताह|हफ्त|ആഴ്ച",
-    "month": r"\b(?:month|monthly|30 days|mahina|mahine)\b|30 (?:दिन|ദിവസ)|महीन|माह|മാസ",
-}
+from .periods import period_for
+
 _COUNT = r"\b(?:how many|how much|number of|quantity|count|kitn[aei]|ethra)\b|कितन|എത്ര"
 _SOLD = r"\b(?:sold|sell|selling|bike|bika|biki|becha|beche|vittu|vittathu)\b|बेच|बिक[ेीा]|വിറ്റ|വിൽക്ക"
-_WINDOW = r"\b(?:yesterday|tomorrow|last year|next|since|future|quarter|hour|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|कल |ഇന്നലെ|നാളെ"
-
-
-def _period(text):
-    spans = [key for key, pattern in _PERIODS.items() if re.search(pattern, text)]
-    if (
-        len(spans) > 1
-        or re.search(_WINDOW, text)
-        or re.search(
-            r"\b\d+\s*(?:days?|weeks?|months?)\b", re.sub(r"\b(7|30) (?:days\b|दिन|ദിവസ)", "", text)
-        )
-    ):
-        return None
-    return spans[0] if spans else "day"
 
 
 def _find_item(text, cat, *, strict=False):
@@ -73,7 +56,7 @@ def sold_query(text, cat):
     item, named = _find_item(text, cat, strict=short)
     if short and not named:
         return None
-    if not (period := _period(text)):
+    if not (period := period_for(text)):
         return {"type": "clarify", "message": "Choose today, the last 7 days or the last 30 days."}
     if not item and re.fullmatch(
         r"(?:(?:today|aaj) )?how much (?:did|have) (?:i|we) (?:sell|sold)"
@@ -179,7 +162,7 @@ def follow_up(text, context):
         r"|കഴിഞ്ഞ 7 ദിവസം|കഴിഞ്ഞ 30 ദിവസം)(?: too| also)?",
         text,
     ):
-        period = _period(text)
+        period = period_for(text)
     elif not re.fullmatch(
         r"(?:please )?(?:show (?:me )?)?(?:(?:it|this|that|the same|these) )?"
         r"(?:(?:in|as|on) )?(?:a |the )?(?:bar |sales )?(?:graph|chart)(?: please)?",
