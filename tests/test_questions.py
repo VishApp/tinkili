@@ -129,7 +129,7 @@ def test_stock_answers_cross_tabs_hold_bill_and_keep_product(counter):
 
 
 def test_provider_selection_is_recomputed_and_approval_is_isolated(counter, monkeypatch):
-    question = "What is our average bill value today?"
+    question = "What is a typical receipt worth today?"
     calls = []
 
     def complete(url, **kwargs):
