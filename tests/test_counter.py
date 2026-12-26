@@ -105,7 +105,9 @@ def test_retries_and_stale_tabs(client):
     with ThreadPoolExecutor(max_workers=8) as pool:
         snapshots = list(pool.map(lambda _: submit(client, b), range(16)))
     assert all(s["revision"] == 1 and milk(s)["qty"] == 7 for s in snapshots)
-    assert client.post("/api/plan", json={"revision": 0, "text": "bread"}).status_code == 409
+    lookup = client.post("/api/plan", json={"revision": 0, "text": "bread"})
+    assert lookup.status_code == 200 and lookup.json()["kind"] == "answer"
+    assert client.post("/api/plan", json={"revision": 0, "text": "1 bread"}).status_code == 409
 
 
 def test_session_isolation(client):
@@ -141,6 +143,86 @@ def test_draft_change_and_merge(client):
     assert merged["title"] == "Sale · ₹164"
     assert shop(client)["revision"] == 0
     assert plan(client, EXAMPLE, draft={**d, "customer": "Meena"})["kind"] == "clarify"
+
+
+HINGLISH = "Asha ne 2 milk packets aur ek bread liya, 60 rupaye UPI se diye, baaki udhaar likh do."
+
+
+def test_repeating_an_unsaved_order_cannot_double_the_bill(client):
+    before = shop(client)
+    first = plan(client, HINGLISH)
+    again = plan(client, EXAMPLE, draft={**first["action"], "customer": "Asha"})
+    assert again["kind"] == "choice" and "token" not in again
+    assert again["lines"] == ["Keep this bill · ₹96", "Add the items again · ₹192"]
+    assert shop(client) == before
+    keep = plan(client, again["choices"][0])
+    assert keep["title"] == "Sale · ₹96"
+    assert client.post("/api/confirm", json={"token": first["token"]}).status_code == 409
+    saved = submit(client, keep)
+    assert submit(client, keep) == saved
+    assert saved["reports"]["day"]["sales"] == 1 and asha(saved)["balance"] == 176
+    assert milk(saved)["qty"] == 7
+
+
+def test_corrected_split_order_is_not_appended(client):
+    first = plan(client, HINGLISH)["action"]
+    corrected = HINGLISH.replace("ek bread", "2 bread").replace("60 rupaye", "80 rupaye")
+    change = plan(client, corrected, draft=first)
+    assert change["kind"] == "choice" and "token" not in change
+    assert change["lines"] == ["Keep this bill · ₹96", "Use revised bill · ₹136"]
+    new = plan(client, change["choices"][1])
+    assert new["title"] == "Sale · ₹136" and "UPI · ₹80" in new["lines"]
+    assert "Credit · ₹56" in new["lines"] and shop(client)["revision"] == 0
+    assert plan(client, "1 bread", draft=first)["title"] == "Sale · ₹136"
+    assert plan(client, "make that 3 milk", draft=first)["title"] == "Sale · ₹124"
+
+
+@pytest.mark.parametrize("choice", [0, 1])
+def test_open_bill_payment_or_old_credit(client, choice):
+    draft = plan(client, HINGLISH)["action"]
+    question = plan(client, "Asha ne 80 UPI se diye", draft={**draft, "customer": "Asha"})
+    assert question["kind"] == "choice" and "token" not in question
+    assert shop(client)["revision"] == 0
+    review = plan(client, question["choices"][choice])
+    assert review["kind"] == "review" and shop(client)["revision"] == 0
+    s = submit(client, review)
+    report = s["reports"]["day"]
+    if choice == 0:
+        assert (report["revenue"], report["upi"], report["credit"]) == (96, 80, 16)
+        assert asha(s)["balance"] == 156 and report["collected"] == 0
+    else:
+        assert report["revenue"] == 0 and report["collected"] == 80
+        assert asha(s)["balance"] == 60 and milk(s)["qty"] == 9
+
+
+def test_saved_customer_name_and_id_refer_to_the_same_bill(client):
+    s = save(client, "Meena took 1 bread on credit")
+    meena = next(a for a in s["accounts"] if a["name"] == "Meena")
+    assert meena["id"] != "meena"
+    first = plan(client, EXAMPLE.replace("Asha", "Meena"))["action"]
+    draft = {**first, "customer": "Meena"}
+    assert plan(client, "Meena paid 20 by UPI", draft=draft)["kind"] == "choice"
+    repeat = plan(client, EXAMPLE.replace("Asha", "Meena"), draft=draft)
+    assert repeat["title"] == "Same items again?"
+    assert plan(client, "Meena took 1 bread", draft=draft)["title"] == "Sale · ₹136"
+
+
+def test_explicit_full_payment_removes_stale_partial_and_due_date(client):
+    draft = {**plan(client, EXAMPLE)["action"], "due": "2026-12-26"}
+    choice = plan(client, "Asha took 2 milk and 1 bread by UPI", draft=draft)
+    assert choice["title"] == "Which bill is right?"
+    updated = choice["choices"][1]
+    assert "paid" not in updated and "due" not in updated
+    new = plan(client, updated)
+    assert "UPI · ₹96" in new["lines"]
+    assert asha(submit(client, new))["balance"] == 140
+
+
+def test_explicit_additions_are_not_replacements(client):
+    draft = plan(client, "2 milk")["action"]
+    assert plan(client, "Add 1 milk", draft=draft)["title"] == "Sale · ₹84"
+    assert plan(client, "Please add 1 milk and 1 bread", draft=draft)["title"] == "Sale · ₹124"
+    assert plan(client, "2 milk", draft=draft)["kind"] == "choice"
 
 
 def test_credit_request_and_matching_credit_sale(client):
@@ -446,3 +528,118 @@ def test_real_firestore_snapshot_path(client, monkeypatch):
             for s in results
         )
         assert milk(save(client, dict(type="undo")))["qty"] == 9
+
+
+def stock_requested_pack(client, qty=4, **kw):
+    s = save(
+        client, dict(type="product", name="Coconut oil 1L", price=210, cost=180, qty=qty, **kw)
+    )
+    return s["requests"][0]["item"]
+
+
+def preview_update(client, item, lang="en", **kw):
+    data = {"revision": shop(client)["revision"], "item": item, "lang": lang, **kw}
+    return client.post("/api/pickup-preview", json=data)
+
+
+def test_pickup_tracks_only_confirmed_sales_and_undo(client):
+    assert not shop(client)["requests"][0]["item"]
+    assert preview_update(client, "oil").status_code == 422
+    item = stock_requested_pack(client)
+    before = shop(client)
+    assert before["requests"][0]["count"] == 5
+    assert not any(i["kind"] == "demand" for i in before["insights"])
+    assert preview_update(client, item, revision=0).status_code == 409
+    text = preview_update(client, item, "hinglish").json()["text"]
+    assert text.startswith("Coconut oil 1L · ₹210\n") and "Reply" in text
+    assert not any(private in text for private in ("Asha", "180", "request", "500ml"))
+    assert shop(client) == before
+    pickup = dict(type="pickup", item=item, qty=2, method="upi")
+    assert plan(client, pickup)["kind"] == "clarify"
+    shared = dict(type="shared", item=item)
+    s = save(client, shared)
+    assert s["requests"][0]["sharedOn"] == DAY
+    assert plan(client, shared)["kind"] == "clarify"
+    assert s["reports"] == before["reports"] and s["products"] == before["products"]
+    s = save(client, dict(type="sale", items=[dict(item=item, qty=1)]))
+    assert s["reports"]["day"]["pickupRevenue"] == 0
+    p = plan(client, pickup)
+    assert p["title"] == "Pickup sale · ₹420" and shop(client) == s
+    after = submit(client, p)
+    assert submit(client, p) == after
+    report = after["reports"]["day"]
+    assert [
+        report[k] for k in ("sales", "revenue", "upi", "cash", "pickups", "pickupRevenue", "profit")
+    ] == [2, 630, 420, 210, 1, 420, 90]
+    assert after["reports"]["week"]["pickupRevenue"] == 420
+    assert get(after, "products", item)["qty"] == 1
+    assert get(after, "products", "oil")["qty"] == 6
+    assert "₹420" in plan(client, "Show pickup sales this week")["lines"][0]
+    undone = save(client, dict(type="undo"))
+    for key in ["reports", "requests", "products", "accounts"]:
+        assert undone[key] == s[key]
+    assert submit(client, p) == undone
+
+
+def test_pickup_gate_stock_price_and_wrong_item(client):
+    item = stock_requested_pack(client, qty=1)
+    assert "Ready to share" in str(plan(client, "What can I share?")["lines"])
+    save(client, dict(type="shared", item=item))
+    pickup = dict(type="pickup", item=item, method="cash", qty=1)
+    for change in (
+        dict(item="oil"),
+        dict(qty=0),
+        dict(qty=2),
+        dict(method="credit"),
+        dict(price=1),
+    ):
+        assert plan(client, {**pickup, **change})["kind"] == "clarify"
+    sold = save(client, pickup)
+    assert sold["requests"][0]["sharedOn"] is None
+    assert preview_update(client, item).status_code == 422
+    assert plan(client, pickup)["kind"] == "clarify"
+    save(client, dict(type="receive", item=item, qty=1))
+    assert plan(client, pickup)["kind"] == "clarify"
+    save(client, dict(type="shared", item=item))
+    save(client, dict(type="product", item=item, price=220))
+    assert plan(client, pickup)["kind"] == "clarify"
+    assert "₹220" in preview_update(client, item).json()["text"]
+    save(client, dict(type="product", item=item, name="Coconut oil 750ml"))
+    assert preview_update(client, item).status_code == 422
+
+
+def test_pickup_no_expired_stock_or_old_campaign(client, monkeypatch):
+    item = stock_requested_pack(client, expiry=DAY)
+    save(client, dict(type="shared", item=item))
+    monkeypatch.setattr(main, "now", lambda: DATE + timedelta(days=1))
+    assert preview_update(client, item).status_code == 422
+    save(client, dict(type="receive", item=item, qty=2))
+    assert not shop(client)["requests"][0]["sharedOn"]
+    save(client, dict(type="shared", item=item))
+    monkeypatch.setattr(main, "now", lambda: DATE + timedelta(days=7))
+    assert shop(client)["requests"][0]["count"] == 0
+    assert shop(client)["requests"][0]["sharedOn"]
+    monkeypatch.setattr(main, "now", lambda: DATE + timedelta(days=8))
+    assert not shop(client)["requests"]
+    assert preview_update(client, item).status_code == 422
+    assert plan(client, dict(type="pickup", item=item, qty=1, method="cash"))["kind"] == "clarify"
+
+
+def test_pickup_preview_never_sends_shop_details_or_accepts_arbitrary_copy(client):
+    item = stock_requested_pack(client)
+    assert preview_update(client, item, "ml").status_code == 422
+    assert preview_update(client, item, "bad").status_code == 422
+    assert preview_update(client, item, text="untrusted").status_code == 422
+    assert preview_update(client, item, "en").json()["text"].startswith("Coconut oil 1L · ₹210\n")
+
+
+def test_requested_aliases_link_to_one_pack_and_unit_changes_end_offer(client):
+    save(client, dict(type="request", name="Milk 500ml"))
+    s = save(client, dict(type="request", name="blue milk"))
+    rows = [r for r in s["requests"] if r["item"] == "milk"]
+    assert len(rows) == 1 and rows[0]["count"] == 2
+    assert "₹28 / pack" in preview_update(client, "milk").json()["text"]
+    save(client, dict(type="shared", item="milk"))
+    save(client, dict(type="product", item="milk", unit="1L"))
+    assert plan(client, dict(type="pickup", item="milk", method="upi", qty=1))["kind"] == "clarify"
+    assert "₹28 / 1L" in preview_update(client, "milk").json()["text"]
