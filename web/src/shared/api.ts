@@ -173,6 +173,8 @@ export const propose = (
   replyLang?: string,
   receipt?: string,
   signal?: AbortSignal,
+  history?: object[],
+  answerField?: Plan['field'],
 ) =>
   request<Plan>('plan', {
     lang: lang + '-IN',
@@ -183,9 +185,11 @@ export const propose = (
           text: input,
           reconsider,
           guide,
+          answerField,
           receipt,
           draft,
           inputLang,
+          history: history?.length ? history : undefined,
           context: prior && 'period' in prior
             ? {
                 kind: prior.kind,
