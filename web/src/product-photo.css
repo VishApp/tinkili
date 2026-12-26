@@ -1,0 +1,211 @@
+.tk-product-photo {
+  object-fit: contain;
+  flex: none;
+  border-radius: 10px;
+  background: var(--a-bed);
+}
+.tk-product-photo.tk-photo-hero {
+  width: 100%;
+  height: auto;
+  max-height: 176px;
+  border-radius: 16px;
+}
+.tk-photo-field {
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tk-photo-field legend {
+  display: block;
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--a-grey);
+  font-weight: 560;
+}
+.tk-photo-field legend span {
+  margin-inline-start: 4px;
+  opacity: 0.82;
+  font-weight: 430;
+}
+.tk-photo-buttons,
+.tk-photo-compare,
+.tk-photo-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tk-photo-buttons > button {
+  flex: 1;
+  border-radius: 13px;
+  min-height: 44px;
+  border: 1px solid var(--a-line);
+  font-size: 14px;
+  font-weight: 590;
+}
+.tk-photo-buttons > button:not(.action) {
+  background: var(--a-cloud);
+  color: var(--a-key);
+}
+.tk-photo-preview,
+.tk-camera-panel video {
+  display: grid;
+  width: 100%;
+  margin: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--a-bed);
+}
+.tk-photo-preview > img,
+.tk-photo-preview > .tk-art,
+.tk-camera-panel video {
+  width: 100%;
+  height: clamp(120px, 24dvh, 210px);
+  object-fit: contain;
+  border-radius: 14px;
+}
+.tk-camera-panel {
+  display: grid;
+  gap: 8px;
+}
+.tk-camera-panel video {
+  background: #10142a;
+}
+.tk-photo-compare {
+  border-radius: 14px;
+  gap: 4px;
+  background: var(--a-bed);
+  padding: 4px;
+}
+.tk-photo-compare button {
+  font-size: 14px;
+  padding-inline: 5px;
+  color: var(--a-grey);
+  flex: 1 1 auto;
+  min-height: 40px;
+  border-radius: 11px;
+}
+.tk-photo-compare button[aria-pressed='true'] {
+  background: var(--a-paper);
+  color: var(--a-key);
+  box-shadow: 0 1px 5px var(--a-shadow);
+}
+.tk-photo-foot {
+  justify-content: space-between;
+  color: var(--a-grey);
+  font-size: 13px;
+  font-weight: 455;
+}
+.tk-photo-foot button {
+  color: var(--a-danger);
+  font-size: 13px;
+  flex: none;
+}
+.tk-photo-tip {
+  font-size: 13px;
+  color: var(--a-grey);
+  font-weight: 445;
+  margin-top: -6px;
+}
+.line .tk-detail-pic {
+  width: 76px;
+  display: flex;
+  flex: none;
+}
+.line .tk-detail-pic .tk-product-photo {
+  width: 76px;
+  height: 76px;
+  border-radius: 13px;
+}
+@media (max-width: 365px) {
+  .tk-photo-buttons > button,
+  .tk-photo-compare button {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .tk-photo-foot {
+    font-size: 12px;
+  }
+}
+
+.tk-grocery-photo {
+  overflow: hidden;
+  border-radius: 11px;
+  background: white;
+  display: block;
+  flex: none;
+}
+.tk-grocery-photo.tk-photo-hero {
+  width: 128px;
+  height: 128px;
+  max-width: 100%;
+  border-radius: 24px;
+}
+#market .zoom-photo {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: white;
+  cursor: zoom-in;
+  min-height: 110px;
+}
+#market .zoom-photo .tk-art {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: inherit;
+  filter: none;
+  border-radius: 0;
+  object-fit: contain;
+}
+#market .zoom-photo .tk-product-photo {
+  height: 114px;
+  background: white;
+}
+#market .zoom-photo .tk-grocery-photo {
+  width: 106px;
+  height: 106px;
+}
+#market .photo-viewer {
+  width: min(90vw, 515px);
+  padding: 14px 18px 20px;
+  margin: auto;
+  border: 0;
+  border-radius: 22px;
+  background: var(--a-paper);
+  color: var(--a-ink);
+}
+#market .photo-viewer::backdrop {
+  background: #090b1cac;
+  backdrop-filter: blur(5px);
+}
+#market .photo-viewer header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 19px;
+  gap: 10px;
+  padding: 0 0 10px;
+}
+#market .photo-viewer .tk-art {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 64dvh;
+  object-fit: contain;
+  border-radius: 14px;
+}
+#market .photo-viewer p {
+  margin-top: 16px;
+  font-size: 18px;
+  font-weight: 625;
+}
+.shop-illustration .tk-grocery-photo {
+  width: 100%;
+  height: 100%;
+  background: white;
+}
