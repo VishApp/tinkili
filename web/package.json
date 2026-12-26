@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build && node shell.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:browser": "node tests/browser.mjs",
+    "test:pickup": "node tests/pickup.mjs",
     "test:mic": "node tests/mic.mjs"
   },
   "dependencies": {
@@ -16,6 +17,7 @@
     "@firebase/auth": "1.13.6",
     "@fontsource/noto-sans-meetei-mayek": "^5.3.1",
     "@fontsource/noto-sans-ol-chiki": "^5.3.1",
+    "qrcode.react": "4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
