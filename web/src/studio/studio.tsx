@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Bird, Icon } from './Art'
+import { Bird, Icon } from '../shared/Art'
 import { Rules, type RuleList } from './Rules'
 import './studio.css'
 import { Usage, type UsageData, type UsageView } from './Usage'
