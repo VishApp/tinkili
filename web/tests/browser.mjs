@@ -115,6 +115,17 @@ try {
   await click('Done')
   await send('Asha took 2 milk and 1 bread, ₹60 by UPI rest on credit.')
   await wait('Sale · ₹96')
+  await send('Today orders got packed.')
+  await wait('Today · Orders packed · 0')
+  assert.equal(await button('Confirm').count(), 0)
+  await send("Today's orders delivered.")
+  await wait('Today · Picked up · 0')
+  assert.match(await main.innerText(), /Home deliveries aren’t recorded/)
+  await page.locator('.decision').getByRole('button', { name: 'Orders', exact: true }).click()
+  await wait('Pickup orders')
+  await tab('Bill')
+  await wait('₹96')
+  assert.equal((await data()).revision, 1)
   const order =
     'Asha ne 2 milk packets aur ek bread liya, 60 rupaye UPI se diye, baaki udhaar likh do.'
   await send(order)
