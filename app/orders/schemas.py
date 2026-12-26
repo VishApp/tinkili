@@ -23,7 +23,7 @@ class Mutation(Strict):
 
 
 class Create(Basket, Mutation):
-    pass
+    wording: str | None = Field(None, max_length=180)
 
 
 class Step(Mutation):
