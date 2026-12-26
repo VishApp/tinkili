@@ -184,3 +184,18 @@ def test_shop_learning_is_scoped_aggregate_only_and_excludes_expired_examples(cl
     assert sum(admin.get(endpoint, params={"shop": sid}).json()["activeExamples"].values()) == 0
     now += timedelta(days=1)
     assert admin.get(endpoint, params={"shop": sid}).status_code == 404
+
+
+def test_signed_gateway_routes_match_private_studio():
+    from app.studio import app
+    from ops.studio import READ_ONLY, WRITABLE
+
+    def paths(method):
+        return {
+            r.path for r in app.routes
+            if r.path.startswith("/api/studio/") and method in r.methods
+        }
+
+    assert WRITABLE == paths("POST")
+    assert READ_ONLY == paths("GET") - WRITABLE
+    assert not READ_ONLY & WRITABLE
