@@ -1,3 +1,14 @@
+# Tinkili verification · 27 December 2026
+
+## Local checks with fictional shops
+
+- The backend suite passed 1,089 tests with the Firestore emulator and a pinned local multilingual encoder. Tests include scripted model responses, real vector searches, confirmation, undo, isolation and payment checks. Some legacy cases select the offline parser explicitly. The browser regression suites use local records and controlled microphone inputs.
+- Run `bash ops/verify.sh` for the local baseline. Set `TINKILI_TEST_EMULATOR` to the emulator host and port to include emulator-dependent tests. With a separate local server using a real Sarvam key, `python ops/check_semantic.py --port 8185` runs 15 preview scenarios and can incur provider charges. It does not confirm any operation.
+- In three early runs, scores were 15, 13 and 15 out of 15. An egg delivery with a relative expiry failed and the next answer lacked a pending question. After tightening pack clarification, four more runs passed all 15 checks each. These are repeated scenarios, not independent estimates of accuracy.
+- A synthetic Hindi audio bill initially failed on an invalid model-supplied date. Two subsequent Chrome checks with real Sarvam calls showed ₹96, ₹60 UPI and ₹36 credit after the correction. A separate customer recording compared two stores. A Malayalam credit question returned balances.
+- Native Chrome detected speech without returning a transcript. The on-device path is confined to local evaluation. Simulated recognition events verify routing only.
+- A synthetic weekly series had seven-day forecast error of 0 units versus 1.28 for the mean. On the noisy series, error rose to 10.11 versus 9.39. No real-shop forecast accuracy is claimed.
+
 # Tinkili verification · 26 December 2026
 
 [Open Tinkili](https://tinkili-956161247619.asia-south1.run.app/). The app runs on Cloud Run in Mumbai. Browser checks used Chrome with desktop and mobile viewports, fictional shop data and prerecorded synthetic input through the browser microphone interface. Razorpay ran in Test mode.
