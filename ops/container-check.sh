@@ -10,7 +10,7 @@ docker build --platform linux/amd64 --build-arg WEB_PLATFORM="$web" -t tinkili:r
 id="$(docker run --platform linux/amd64 --network none --detach --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m tinkili:review)"
 trap 'docker rm -f "$id" >/dev/null 2>&1 || true' EXIT
 docker exec -i "$id" python - <ops/smoke.py
-if docker run --platform linux/amd64 --network none --rm -e K_SERVICE=tinkili tinkili:review python -c "from app.auth import validate_config; validate_config()" >/dev/null 2>&1; then
+if docker run --platform linux/amd64 --network none --rm -e K_SERVICE=tinkili tinkili:review python -c "from app.platform.auth import validate_config; validate_config()" >/dev/null 2>&1; then
   echo "Cloud mode started without deployment configuration" >&2
   exit 1
 fi
