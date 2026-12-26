@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from app.platform import auth, invites
 from app.shop.domain import rupees
-from app.shop.locations import store_name
+from app.shop.locations import product_labels, store_name
 
 from . import access, checkout, lifecycle
 from .lifecycle import CUSTOMER, PIN_TRIES
@@ -52,6 +52,7 @@ def public_products(s, now):
             unit=p["unit"],
             price=rupees(p["price"]),
             qty=lifecycle.pickup_stock(p, now),
+            **({"labels": labels} if (labels := product_labels(p)) else {}),
             **({"photo": p["photo"]} if p.get("photo") else {}),
         )
         for p in s["products"].values()
