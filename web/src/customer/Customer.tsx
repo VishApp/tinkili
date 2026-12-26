@@ -2,29 +2,17 @@ import type { Wanted, Goods } from '../shared/model'
 import { useEffect, useRef, useState } from 'react'
 import { Brand, type SwitchView } from '../Storefront'
 import { StorePhoto } from './StorePhoto'
-import {
-  basketKey,
-  changed,
-  restoreBasket,
-  sameBasket,
-  wanted,
-  type Visit,
-} from './market'
+import { basketKey, changed, restoreBasket, sameBasket, wanted, type Visit } from './market'
 import { Icon } from '../shared/Art'
 import { Preferences } from '../shared/Preferences'
 import { ProductPhoto, catalogueIndex } from '../shared/ProductPhoto'
 import { useWords } from '../shared/ui'
 import { Directory } from './Directory'
-import { isStores, matches, listRequest } from './discovery'
+import { customerView, isStores, matches, listRequest, requestedCount } from './discovery'
+import { ListReview } from './ListReview'
 import { leaveDemo, message, setStore } from '../shared/api'
 import { money, type Line } from '../shared/model'
-import {
-  type Board,
-  type OrderControl,
-  type Quote,
-  useOrders,
-  terminal,
-} from '../orders/orders'
+import { type Board, type OrderControl, type Quote, useOrders, terminal } from '../orders/orders'
 import { OrderList, OrderError } from '../orders/OrderProgress'
 import { ShopperVoice, Nearby, type Search } from './ShopperVoice'
 
@@ -163,6 +151,7 @@ function GroceryShop({
 }: { board: Board; control: OrderControl; mode: Mode; show: (mode: Mode) => void } & StoreProps) {
   const { t } = useWords()
   const [cart, set] = useState<Line[]>(() => restoreBasket(board.sessionId))
+  const [addition, preview] = useState<{ lines: Line[]; result: Line[]; revision: number }>()
   const [offer, propose] = useState(visit?.offer)
   const replacement = useRef<HTMLDialogElement>(null)
   const [quote, review] = useState<Quote>()
@@ -219,7 +208,8 @@ function GroceryShop({
     }
     browseStores(undefined, lines)
   }
-  function addLines(lines: Line[]) {
+  function addLines(lines: Line[], existing: Line[]) {
+    preview(undefined)
     const result = cart.map((l) => ({ ...l }))
     for (const line of lines) {
       const p = products.find((p) => p.id === line.item)
@@ -241,8 +231,22 @@ function GroceryShop({
       if (accumulated) accumulated.qty += line.qty
       else result.push({ ...line })
     }
+    if (result.length > 25 || result.some((l) => l.qty > 1000000)) {
+      warn(t('Check your list'))
+      return
+    }
+    if (lines.some((line) => existing.some((l) => l.item === line.item))) {
+      preview({ lines, result, revision: board.revision })
+      return
+    }
     change(result)
     show('basket')
+  }
+  function describe(lines: Line[]) {
+    return lines.map((l) => {
+      const p = products.find((p) => p.id === l.item)
+      return p ? wanted(p, l.qty) : { ...l, name: 'Remove unavailable item', unit: 'item' }
+    })
   }
   function update(item: string, qty: number) {
     if (busy) return
@@ -258,10 +262,6 @@ function GroceryShop({
   const nearby = isStores(query.text)
   const filtered = matches(products, query.text)
   const shown = (nearby && !filtered.length) || listRequest(query.text) ? products : filtered
-  const [pendingQuery, consume] = useState(initial)
-  useEffect(() => {
-    if (mode === 'shop' && pendingQuery) consume(undefined)
-  }, [mode, pendingQuery])
   async function check() {
     const result = await control.quote(cart)
     if (result) {
@@ -375,6 +375,20 @@ function GroceryShop({
   return (
     <>
       <ShopperHeader go={go} linked={linked} busy={busy} />
+      {addition && (
+        <ListReview
+          before={describe(cart)}
+          after={describe(addition.result)}
+          cancel={() => preview(undefined)}
+          accept={() => {
+            if (addition.revision === board.revision) addLines(addition.lines, [])
+            else {
+              preview(undefined)
+              warn(t('Prices or availability changed. Review your list.'))
+            }
+          }}
+        />
+      )}
       {offer && (
         <dialog
           ref={replacement}
@@ -481,9 +495,13 @@ function GroceryShop({
               add={addLines}
               query={query}
               search={search}
-              initial={pendingQuery}
+              basket={cart}
               submit={(q) => {
-                if (isStores(q.text) && !linked) browseStores(q)
+                const target = customerView(q.text)
+                if (target) {
+                  search({ text: '' })
+                  show(target)
+                } else if (isStores(q.text) && !linked) browseStores(q)
               }}
             />
             {nearby && <Nearby />}
@@ -509,13 +527,22 @@ function GroceryShop({
             <div className="goods-grid">
               {shown.map((p, index) => {
                 const qty = cart.find((l) => l.item === p.id)?.qty ?? 0
+                const requested = requestedCount(query.text, p)
                 return (
                   <section key={p.id} className={'grocery good-' + (index % 5)}>
                     <ProductView p={p} />
                     <h3>{t(p.name)}</h3>
                     <div className="good-detail">
                       {t(p.unit)}
-                      {p.qty > 0 && p.qty <= 5 ? ' · ' + p.qty + ' ' + t('left') : ''}
+                      {p.qty > 0 && (p.qty <= 5 || requested)
+                        ? ' · ' + p.qty + ' ' + t('left')
+                        : ''}
+                      {requested && requested <= p.qty && (
+                        <bdi>
+                          {' '}
+                          · {requested} × {money(p.price)} = {money(p.price * requested)}
+                        </bdi>
+                      )}
                     </div>
                     <div className="product-action">
                       <b>{money(p.price)}</b>
