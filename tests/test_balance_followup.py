@@ -145,6 +145,7 @@ def test_bad_reference_and_wrong_scope_never_fall_back_to_all_contacts(shop):
 
 
 def test_full_name_and_unknown_name_never_match_only_one_part(shop):
+    shop["accounts"]["asha"].pop("aliases", None)
     for text in (
         "How much does Asha Kumar owe me?",
         "Asha and Raj owe me how much?",
@@ -164,6 +165,17 @@ def test_full_name_and_unknown_name_never_match_only_one_part(shop):
     assert ask(shop, "ആശയുടെ കടം എത്ര?")["lines"] == ["ആശ · ₹29.25"]
     combined = ask(shop, "What is their name and how much do they owe?", context(shop))
     assert combined["kind"] == "clarify"
+
+
+def test_registered_script_alias_must_refer_to_a_single_account(shop):
+    assert ask(shop, "ആശയുടെ കടം എത്ര?")["lines"] == ["Asha · ₹140"]
+    shop["accounts"]["r"] = dict(
+        id="r", name="ആശ", balance=2925, kind="customer", due=None, promise=None
+    )
+    result = ask(shop, "ആശയുടെ കടം എത്ര?")
+    assert result["kind"] == "clarify" and "₹" not in str(result)
+    with pytest.raises(domain.RuleError):
+        domain.account(shop, "customer", "ആശ", create=True)
 
 
 def test_due_and_promised_payment_are_not_interchangeable(shop):
