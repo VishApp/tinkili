@@ -7,9 +7,9 @@ from ipaddress import ip_address
 
 from fastapi import HTTPException, Request, Response
 
-from . import activity
-from .locations import STORES
-from .store import DEMO_LIFETIME, local_store
+from app.platform import activity
+from app.platform.store import DEMO_LIFETIME, local_store
+from app.shop.locations import STORES
 
 COOKIE = "tinkili_session"
 
