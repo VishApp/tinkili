@@ -153,6 +153,7 @@ function GroceryShop({
   const [cart, set] = useState<Line[]>(() => restoreBasket(board.sessionId))
   const [addition, preview] = useState<{ lines: Line[]; result: Line[]; revision: number }>()
   const [offer, propose] = useState(visit?.offer)
+  const [wording, remember] = useState<string>()
   const replacement = useRef<HTMLDialogElement>(null)
   const [quote, review] = useState<Quote>()
   const [query, search] = useState<Search>(initial ?? { text: '' })
@@ -167,7 +168,8 @@ function GroceryShop({
     ) / 100
   const count = cart.reduce((sum, l) => sum + l.qty, 0)
   const orders = board.orders.filter((o) => !terminal(o)).length
-  function change(lines: Line[]) {
+  function change(lines: Line[], proof?: string) {
+    remember(proof)
     review(undefined)
     warn('')
     set(lines)
@@ -183,7 +185,7 @@ function GroceryShop({
       browseStores(undefined, offer.items)
       return
     }
-    change(offer.items.map(({ item, qty }) => ({ item, qty })))
+    change(offer.items.map(({ item, qty }) => ({ item, qty })), visit?.wording)
     try {
       if (visit?.draftKey) sessionStorage.removeItem(visit.draftKey)
     } catch {}
@@ -208,7 +210,7 @@ function GroceryShop({
     }
     browseStores(undefined, lines)
   }
-  function addLines(lines: Line[], existing: Line[]) {
+  function addLines(lines: Line[], existing: Line[], proof?: string) {
     preview(undefined)
     const result = cart.map((l) => ({ ...l }))
     for (const line of lines) {
@@ -239,7 +241,7 @@ function GroceryShop({
       preview({ lines, result, revision: board.revision })
       return
     }
-    change(result)
+    change(result, cart.length ? undefined : proof)
     show('basket')
   }
   function describe(lines: Line[]) {
@@ -271,7 +273,7 @@ function GroceryShop({
   }
   async function place() {
     if (!quote) return
-    const response = await control.submit('order', undefined, { quote })
+    const response = await control.submit('order', undefined, { quote, wording })
     if (response) {
       change([])
       show('tracking')
