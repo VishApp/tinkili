@@ -2,8 +2,8 @@
 
 from hashlib import sha256
 
-from . import balance_followup
-from .domain import account, check, money, norm, rs
+from app.reports import balance_followup
+from app.shop.domain import account, check, money, norm, rs
 
 # Amounts stay next to their account on the screen. Only the count is spoken.
 _LABELS = {
