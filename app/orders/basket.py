@@ -5,11 +5,11 @@ import os
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
-from app.assistant import language, patterns
+from app.assistant import language, patterns, semantics
 from app.platform import activity, auth, store
-from app.shop.locations import STORES
+from app.shop.locations import STORES, product_labels
 
-from . import access, lifecycle, views, wording
+from . import access, lifecycle, semantic_basket, views, wording
 from .customer_intent import shopping_text
 from .schemas import Basket, Strict
 
@@ -31,10 +31,6 @@ def _interpret(body, request, user, products, rules, refs=None):
     hint = "Check each item and quantity."
     if products:
         hint += " Try “1 " + products[0]["name"] + "”."
-    text = shopping_text(body.text, products)
-    if not text:
-        raise HTTPException(422, hint)
-
     key = os.environ.get("SARVAM_API_KEY", "").strip()
     candidate = None
 
@@ -61,18 +57,27 @@ def _interpret(body, request, user, products, rules, refs=None):
         request.app.state.db.charge(user.uid, user.ip, amount)
 
     try:
-        action = language.interpret(
-            text,
-            "hi-IN" if body.lang == "hinglish" else body.lang,
-            products,
-            [],
-            key,
-            charge,
-            **({"operation_resolver": resolve} if key else {}),
-        )
-        if action.get("type") != "sale" or set(action) != {"type", "items"}:
-            raise HTTPException(422, hint)
-        lines = Basket(revision=0, items=action["items"]).model_dump()["items"]
+        if semantics.enabled(key):
+            proposed, candidate = semantic_basket.interpret(
+                body.text, body.lang, products, user, rules, refs, key, charge
+            )
+        else:
+            text = shopping_text(body.text, products)
+            if not text:
+                raise HTTPException(422, hint)
+            action = language.interpret(
+                text,
+                "hi-IN" if body.lang == "hinglish" else body.lang,
+                products,
+                [],
+                key,
+                charge,
+                **({"operation_resolver": resolve} if key else {}),
+            )
+            if action.get("type") != "sale" or set(action) != {"type", "items"}:
+                raise HTTPException(422, hint)
+            proposed = action["items"]
+        lines = Basket(revision=0, items=proposed).model_dump()["items"]
         keys = {line["item"] for line in lines}
         if len(keys) != len(lines) or not keys <= {p["id"] for p in products}:
             raise HTTPException(422, hint)
@@ -85,7 +90,10 @@ def _interpret(body, request, user, products, rules, refs=None):
 def basket(body: Entry, request: Request, user: access.User):
     def catalogue(s, now):
         access.check_revision(s, body, initial_read=True)
-        products = [{k: p[k] for k in ("id", "name", "unit")} for p in s["products"].values()]
+        products = [
+            dict(id=p["id"], name=p["name"], unit=p["unit"], labels=product_labels(p))
+            for p in s["products"].values()
+        ]
         return products, s.get("phrases", {})
 
     products, rules = access.transact(request, user, catalogue)
@@ -150,11 +158,16 @@ def _directory(request, user):
 def compare_list(body: ShoppingList, request: Request, user: access.User):
     directory, rules = _directory(request, user)
     # A shop can rename a seeded SKU or change its unit. Never price those as interchangeable.
-    identities = dict.fromkeys(
-        (p["id"], p["name"], p["unit"]) for shop in directory for p in shop["products"]
-    )
+    identities = {
+        (p["id"], p["name"], p["unit"]): p.get("labels", [])
+        for shop in directory
+        for p in shop["products"]
+    }
     refs = {f"p{i}": product for i, product in enumerate(identities)}
-    catalogue = [dict(id=ref, name=name, unit=unit) for ref, (_, name, unit) in refs.items()]
+    catalogue = [
+        dict(id=ref, name=name, unit=unit, labels=identities[sku, name, unit])
+        for ref, (sku, name, unit) in refs.items()
+    ]
     parsed, candidate = _interpret(body, request, user, catalogue, rules, refs)
     items = []
     for row in parsed:
