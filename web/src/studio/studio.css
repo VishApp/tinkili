@@ -235,3 +235,47 @@ footer button + .danger { background:#b0243d; color:white }
 .rule-actions { justify-content:flex-end }
 .rule-actions:empty { display:none }
 .rule-actions button { font-size:13px; padding-inline:10px }
+.endpoint { grid-template-columns:3fr .8fr .7fr .75fr .7fr .85fr 18px; list-style:none }
+.endpoint::-webkit-details-marker { display:none }
+.endpoint code { font-weight:600; font-size:13px; color:var(--ink); overflow-wrap:anywhere }
+.endpoint small { display:none }
+.request-trace { background:#f8f9ff; padding:0 22px; max-height:420px; overflow:auto }
+.request-trace > div { padding:13px 0; border-top:1px solid var(--line) }
+.request-trace > div > div:first-child, .provider-receipts > div {
+  display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; font-size:13px;
+}
+.request-trace strong { text-transform:capitalize }
+.request-trace code { margin-left:auto; overflow-wrap:anywhere }
+.provider-receipts { grid-column:1/-1 }
+.provider-receipts > div { padding:8px 0 0; color:var(--muted) }
+.provider-receipts strong { color:var(--ink); text-transform:none }
+@media(max-width:1120px) {
+  .top { flex-wrap:wrap; gap:0; padding-top:12px }
+  nav { order:3; width:100%; margin-top:4px; height:48px; overflow-x:auto }
+  nav button { flex:1 0 auto; white-space:nowrap }
+}
+@media(max-width:760px) {
+  .endpoint { grid-template-columns:1fr 1fr 1fr 16px; font-size:12px }
+  .endpoint code { grid-column:1/4 }
+  .endpoint small { display:inline; font-size:12px }
+  .endpoint > span:nth-child(5) { grid-column:1/2 }
+  .request-trace { padding:0 14px }
+  .request-trace code { margin:0; width:100% }
+  .request-trace > div > div:first-child, .provider-receipts > div { gap:5px 10px }
+}
+@media(max-width:600px) {
+  nav { gap:5px }
+  nav button { flex:none }
+}
+@media(max-width:350px) {
+  nav { gap:3px }
+  nav button { font-size:11px; padding:0 }
+}
+.shop-learning { margin-top:18px }
+.shop-learning .rules-heading h3 { margin:0 }
+.shop-learning h4 { margin:14px 0 0; font-size:14px }
+.shop-learning small { display:block; line-height:1.4 }
+.learning-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:12px; padding:12px 14px; margin:8px 0; background:#f6f7ff; border-radius:12px }
+.learning-grid.examples { grid-template-columns:repeat(3,1fr) }
+.learning-grid dd { font-size:20px; font-weight:660; line-height:1.18 }
+.learning-grid div { display:flex; flex-direction:column; justify-content:space-between }
