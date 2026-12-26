@@ -53,3 +53,14 @@ test('voice capture rejects silence, trims padding, stops after speech and emits
   assert(audio.size > 51000 && audio.size < 54000)
   assert.equal(wav(new Float32Array(31 * 16000), 16000).size, 30 * 32000 + 44)
 })
+
+test('a pause sends speech over a steady fan without requiring another tap', () => {
+  const clip = new Utterance(48000)
+  const frame = (level) => new Float32Array(480).fill(level)
+  for (let i = 0; i < 100; i++) assert.equal(clip.append(frame(0.1)), false)
+  for (let i = 0; i < 80; i++) assert.equal(clip.append(frame(0.014)), false)
+  for (let i = 0; i < 70; i++) assert.equal(clip.append(frame(0.08)), false)
+  for (let i = 0; i < 154; i++) assert.equal(clip.append(frame(0.014)), false)
+  assert.equal(clip.append(frame(0.014)), true)
+  assert(clip.finish().size < 3.0 * 32000)
+})
