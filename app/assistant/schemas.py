@@ -41,6 +41,7 @@ class ReportContext(BaseModel):
     view: Literal["auto", "compare", "trend", "breakdown"] | None = None
     metric: Literal["profit"] | None = None
     period: Literal["day", "week", "month", "yesterday"]
+    horizon: Literal[1] | None = None
     item: str | None = Field(None, max_length=90)
     scope: Literal["customer", "supplier", "pending"] | None = None
     account: str | None = Field(None, pattern="^[0-9a-f]{32}$")
@@ -48,6 +49,10 @@ class ReportContext(BaseModel):
 
     @model_validator(mode="after")
     def check_scope(self):
+        if self.horizon is not None and (
+            self.kind not in {"restock", "inventory"} or self.period != "day"
+        ):
+            raise ValueError("Invalid restock horizon.")
         if self.period == "yesterday" and self.kind not in EVENTS and self.kind != "order_delivery":
             raise ValueError("Invalid follow-up period.")
         if self.kind == "credit":
@@ -72,3 +77,4 @@ class Plan(BaseModel):
     context: ReportContext | None = None
     reconsider: bool = False
     guide: product_guide.Guide | None = None
+    receipt: str | None = Field(None, min_length=1, max_length=128)
