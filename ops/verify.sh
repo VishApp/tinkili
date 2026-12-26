@@ -7,7 +7,7 @@ if [[ ! -x "$envdir/bin/python" ]]; then
 fi
 uv pip install --python "$envdir/bin/python" -r requirements-dev.txt
 export TINKILI_MODE=local
-unset K_SERVICE SARVAM_API_KEY
+unset K_SERVICE SARVAM_API_KEY RAZORPAY_TEST_KEY_ID RAZORPAY_TEST_KEY_SECRET
 "$envdir/bin/ruff" check app tests ops
 "$envdir/bin/python" -m pytest -q --cov=app --cov-report=term
 (cd web && npm ci --no-fund --no-audit && npm run build && npm test)
@@ -32,7 +32,7 @@ for _ in {1..50}; do
   sleep .2
 done
 kill -0 "$server"
-(cd web && npm run test:browser -- "$base")
+(cd web && npm run test:browser -- "$base" && npm run test:pickup -- "$base" && node tests/photos.mjs "$base" && node tests/discovery.mjs "$base" && node tests/market.mjs "$base")
 kill "$server"
 wait "$server" || true
 server=""
@@ -44,4 +44,4 @@ for _ in {1..50}; do
   sleep .2
 done
 kill -0 "$server"
-(cd web && npm run test:mic -- "$base")
+(cd web && npm run test:mic -- "$base" && node tests/conversation.mjs "$base")
