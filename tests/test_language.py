@@ -7,7 +7,8 @@ from datetime import date
 import httpx
 import pytest
 
-from app import domain, language
+from app.assistant import language, sarvam
+from app.shop import domain
 
 
 @pytest.fixture
@@ -189,7 +190,7 @@ def cloud(monkeypatch, *replies):
         events.append((url.split(".ai/")[-1], kwargs))
         return httpx.Response(200, request=httpx.Request("POST", url), json=next(responses))
 
-    monkeypatch.setattr(language.httpx, "post", post)
+    monkeypatch.setattr(sarvam.httpx, "post", post)
     return events
 
 
@@ -261,7 +262,7 @@ def test_voice_validates_before_budget_and_sends_clean_wav(monkeypatch):
     raw = original + b"LIST" + struct.pack("<I", 8) + b"metadata"
     raw = raw[:4] + struct.pack("<I", len(raw) - 8) + raw[8:]
     events = cloud(monkeypatch, {"transcript": "  2 milk  "})
-    assert language.transcribe(raw, "or-IN", "test-only", events.append) == "2 milk"
+    assert sarvam.transcribe(raw, "or-IN", "test-only", events.append) == "2 milk"
     assert events[0] == 25 and events[1][0] == "speech-to-text"
     assert events[1][1]["files"]["file"][1] == original
     assert events[1][1]["data"] == {"model": "saaras:v4", "mode": "transcribe", "language_code": "od-IN"}
@@ -282,31 +283,31 @@ def test_malformed_audio_and_denied_budget_never_sent(monkeypatch):
         clip()[:40] + struct.pack("<I", 123) + clip()[44:],
     ):
         with pytest.raises(ValueError):
-            language.transcribe(data, "en", "test-only", events.append)
+            sarvam.transcribe(data, "en", "test-only", events.append)
     assert not events
 
     def deny(_):
         raise RuntimeError("no remaining budget")
 
     with pytest.raises(RuntimeError):
-        language.transcribe(clip(), "en", "test-only", deny)
+        sarvam.transcribe(clip(), "en", "test-only", deny)
     assert not events
 
 
 def test_all_language_codes_and_odia():
-    assert len(language.LANGUAGES) == 23
-    assert len(language.DIRECT) == 11
-    assert language._code("or-IN") == language._code("od") == "od-IN"
-    for code in language.LANGUAGES:
-        assert language._code(code) == code + "-IN"
+    assert len(sarvam.LANGUAGES) == 23
+    assert len(sarvam.DIRECT) == 11
+    assert sarvam.language_code("or-IN") == sarvam.language_code("od") == "od-IN"
+    for code in sarvam.LANGUAGES:
+        assert sarvam.language_code(code) == code + "-IN"
     with pytest.raises(ValueError):
-        language._code("fr")
+        sarvam.language_code("fr")
 
 
 def test_money_and_shelf_protected_during_translation(monkeypatch):
     events = cloud(monkeypatch, {"translated_text": "പാൽ · [[1001]] · [[1002]]"})
     assert (
-        language.translate("Milk · ₹28.50 · B2", "en", "ml", "test-only", events.append) == "പാൽ · ₹28.50 · B2"
+        sarvam.translate("Milk · ₹28.50 · B2", "en", "ml", "test-only", events.append) == "പാൽ · ₹28.50 · B2"
     )
     assert events[1][1]["json"]["input"] == "Milk · [[1001]] · [[1002]]"
 
