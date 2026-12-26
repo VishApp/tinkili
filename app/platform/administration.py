@@ -5,8 +5,9 @@ import re
 
 from fastapi import HTTPException
 
-from . import orders, store
-from .locations import store_name
+from app.orders import lifecycle as orders
+from app.platform import store
+from app.shop.locations import store_name
 
 SHOP_ID = re.compile(r"(?:demo|owner)-[0-9a-f]{64}")
 AUDIT_LIMIT = 30
