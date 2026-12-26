@@ -44,11 +44,13 @@ try {
     },
     { times: 1 },
   )
-  const late = page.waitForResponse('**/api/stores/list')
+  const started = page.waitForRequest('**/api/stores/list')
+  const cancelled = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/stores/list'))
   await text('2 milk')
+  await started
   await click('Shop groceries')
   resume()
-  assert.equal((await late).status(), 200)
+  assert.equal(await cancelled, await started)
   await btn('Lakshmi Stores').waitFor()
   assert.equal(await page.locator('.comparison, .active-pickup').count(), 0)
   await click('Stores')
