@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { comparisonText } from '../src/discovery.ts'
-import { combine, compare, suggestion, shelf, changed, wanted, sameBasket } from '../src/market.ts'
+import { comparisonText } from '../src/customer/discovery.ts'
+import { combine, compare, suggestion, shelf, changed, wanted, sameBasket } from '../src/customer/market.ts'
 const milk = { id: 'milk', name: 'Milk', unit: 'pack', price: 28, qty: 4 }
 const bread = { id: 'bread', name: 'Bread', unit: 'loaf', price: 40, qty: 5 }
 const a = { sessionId: 'aa', key: 'lakshmi', products: [milk, bread] }
