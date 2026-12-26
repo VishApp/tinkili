@@ -159,12 +159,12 @@ export function useOrders(
     return task(() => preview<Quote>('orders/quote', { items }))
   }
   function list(text: string, lang: string) {
-    return preview<{ items: Line[] }>('basket', { text, lang })
+    return preview<{ items: Line[]; wording?: string }>('basket', { text, lang })
   }
   async function submit(
     action: Step | 'order',
     order?: Order,
-    params?: { pin?: string; quote?: Quote },
+    params?: { pin?: string; quote?: Quote; wording?: string },
   ) {
     if (!board) return
     const path = 'orders' + (order ? '/' + encodeURIComponent(order.id) + '/' + action : '')
@@ -194,7 +194,12 @@ export function useOrders(
           await payTest(order.id, transaction.revision, transaction.requestId)
           value = await readBoard(view)
         } else {
-          value = await request<Board>(path, { ...transaction, items, pin: params?.pin })
+          value = await request<Board>(path, {
+            ...transaction,
+            items,
+            pin: params?.pin,
+            wording: params?.wording,
+          })
         }
         clear()
         apply(value)
