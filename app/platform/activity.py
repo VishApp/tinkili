@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from starlette.background import BackgroundTask
 
-from . import store, usage
+from app.platform import store, usage
 
 COLLECTION = "tinkili_activity"
 WINDOW = timedelta(hours=24)
@@ -26,6 +26,7 @@ STAGES = {
     "/api/stores/list": "basket",
 }
 SOURCES = {
+    "orders": "order_placed order_packed order_collected order_delivery order_queue order_ready order_to_pack order_packing",
     "ledger": "units revenue today profit top slow credit pickups payment sale undo items_sold bills method average_bill margin collected units_total",
     "inventory": "stock restock expiry watch buy list receive inventory out unsold stock_value",
     "catalogue": "product price basket",
@@ -51,7 +52,8 @@ def intent(name):
 
 
 def result(kind):
-    if (event := ACTIVE.get()) is not None and kind in ("answer", "review", "clarify", "choice", "guide"):
+    if (event := ACTIVE.get()) is not None and kind in (
+        "answer", "review", "clarify", "choice", "guide"):
         event["outcome"] = kind
         if kind == "clarify" and event["intent"] == "units":
             event["source"] = "catalogue"
@@ -69,6 +71,7 @@ def route(name):
 
 def prior(kind):
     if (event := ACTIVE.get()) is not None and kind in (
+        *SOURCES["orders"].split(),
         "units", "sales", "inventory", "restock", "stock", "items_sold", "top",
         "slow", "unsold", "out", "profit", "bills", "method", "credit",
     ):
