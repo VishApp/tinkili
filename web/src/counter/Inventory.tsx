@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { Icon } from './Art'
-import { ProductPhoto, useProductPhoto } from './ProductPhoto'
+import { Icon } from '../shared/Art'
+import { ProductPhoto, useProductPhoto } from '../shared/ProductPhoto'
 import { Catalogue } from './Bills'
-import { type Product, type Action, money, formatDate, total } from './model'
+import { type Product, type Action, money, formatDate, total } from '../shared/model'
 import {
   type Route,
   useCounter,
@@ -15,7 +15,7 @@ import {
   DataRow,
   datalist,
   fieldData,
-} from './ui'
+} from '../shared/ui'
 
 export function Suggest({ item }: { item: Product }) {
   const { review, open, busy } = useCounter(),
