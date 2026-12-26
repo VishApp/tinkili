@@ -75,7 +75,7 @@ def render(shop, spec, day, lang):
     title, lines = content(index)
     result = {
         "kind": "answer",
-        "tab": "orders",
+        "context": {"kind": topic, "period": period},
         "title": title,
         "lines": lines,
         "chart": {
@@ -93,5 +93,4 @@ def render(shop, spec, day, lang):
     if index:
         original, details = content(0)
         result["original"] = "\n".join([original, *details])
-    result["context"] = {"kind": topic, "period": period}
     return result
