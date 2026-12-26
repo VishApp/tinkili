@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Bird, Icon, silk } from './Art'
-import { Preferences, useSettings } from './Preferences'
-import { StoreChoice } from './StoreChoice'
-import { capture } from './speech'
+import { Bird, Icon, silk } from '../shared/Art'
+import { Preferences, useSettings } from '../shared/Preferences'
+import { StoreChoice } from '../shared/StoreChoice'
+import { capture } from '../shared/speech'
 import { setMicActive } from './Spoken'
-import { useCounter, useWords, type Screen } from './ui'
-import type { SwitchView } from './Storefront'
-import type { Draft } from './model'
+import { useCounter, useWords, type Screen } from '../shared/ui'
+import type { SwitchView } from '../Storefront'
+import type { Draft } from '../shared/model'
 
 const copy: Record<string, { opening: string; sending: string; pause: string }> = {
   en: { opening: 'Opening mic…', sending: 'Transcribing…', pause: 'Pause to send' },
