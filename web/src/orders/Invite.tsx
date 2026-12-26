@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { Icon } from './Art'
-import { request, savePairing, message } from './api'
+import { Icon } from '../shared/Art'
+import { request, savePairing, message } from '../shared/api'
 import './invite.css'
 
 export async function joinCustomer(token: string) {
