@@ -1,5 +1,4 @@
 import type { Line, Goods, Listing, Wanted } from '../shared/model'
-import { groceries } from '../shared/groceries.ts'
 
 export type Match = { shop: Listing; items: Wanted[]; total: number }
 export type Visit = {
@@ -51,18 +50,16 @@ export function compare(shops: Listing[], items: Wanted[]): Match[] {
     .sort((a, b) => a.total - b.total)
 }
 export function shelf(shops: Listing[]) {
-  const result = new Map<string, { shop: Listing; product: Goods }>()
+  const result = new Map<string, { shop: Listing; product: Goods; shops: number }>()
   for (const shop of shops)
     for (const product of shop.products) {
+      if (!product.qty) continue
       const key = identity(product)
-      const old = result.get(key)?.product
-      if (product.qty && (!old || old.price > product.price)) result.set(key, { shop, product })
+      const best = result.get(key)
+      if (best && best.product.price <= product.price) best.shops++
+      else result.set(key, { shop, product, shops: (best?.shops ?? 0) + 1 })
     }
-  const rank = (p: Goods) => {
-    const index = groceries.findIndex(([id, name]) => p.id === id && p.name === name)
-    return index === -1 ? groceries.length : index
-  }
-  return [...result.values()].sort((a, b) => rank(a.product) - rank(b.product))
+  return [...result.values()].sort((a, b) => b.shops - a.shops)
 }
 export function suggestion(shops: Listing[]) {
   const history = shops
@@ -72,12 +69,19 @@ export function suggestion(shops: Listing[]) {
     const match = compare([shop], shop.lastPickup!.items)[0]
     if (match) return { match, repeat: true }
   }
-  const basics = [
-    { item: 'milk', name: 'Milk', unit: 'pack', qty: 2 },
-    { item: 'bread', name: 'Bread', unit: 'loaf', qty: 1 },
-  ]
-  const match = compare(shops, basics)[0]
-  if (match) return { match, repeat: false }
+  const ranked = shelf(shops)
+  const available = shops.map((shop) => new Set(shop.products.filter((p) => p.qty).map(identity)))
+  for (const { product } of ranked) {
+    const sellers = available.filter((stock) => stock.size > 1 && stock.has(identity(product)))
+    if (!sellers.length) continue
+    const other = ranked.find(
+      (row) =>
+        row.product.id !== product.id && sellers.some((stock) => stock.has(identity(row.product))),
+    )
+    if (!other) continue
+    const match = compare(shops, [wanted(product), wanted(other.product)])[0]
+    if (match) return { match, repeat: false }
+  }
 }
 export function basketKey(sessionId: string) {
   return 'tinkili-basket-' + sessionId
