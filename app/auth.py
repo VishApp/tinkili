@@ -1,11 +1,14 @@
 import os
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from hashlib import sha256
 from ipaddress import ip_address
 
 from fastapi import HTTPException, Request, Response
 
+from . import activity
+from .locations import STORES
 from .store import DEMO_LIFETIME, local_store
 
 COOKIE = "tinkili_session"
@@ -18,6 +21,7 @@ class Principal:
     demo: bool
     role: str
     ip: str
+    store_key: str = "lakshmi"
 
 
 def _required(name):
@@ -34,8 +38,7 @@ def config() -> dict:
     if mode != "cloud":
         raise RuntimeError("Use TINKILI_MODE=cloud on Cloud Run or local on loopback.")
     if any(
-        os.environ.get(key)
-        for key in ("FIREBASE_AUTH_EMULATOR_HOST", "FIRESTORE_EMULATOR_HOST")
+        os.environ.get(key) for key in ("FIREBASE_AUTH_EMULATOR_HOST", "FIRESTORE_EMULATOR_HOST")
     ):
         raise RuntimeError("Emulators cannot be used by the cloud service.")
     project = _required("GOOGLE_CLOUD_PROJECT")
@@ -45,9 +48,11 @@ def config() -> dict:
             "projectId": project,
             "apiKey": _required("FIREBASE_API_KEY"),
             "appId": _required("FIREBASE_APP_ID"),
-            "authDomain": os.environ.get("FIREBASE_AUTH_DOMAIN")
-            or f"{project}.firebaseapp.com",
+            "authDomain": os.environ.get("FIREBASE_AUTH_DOMAIN") or f"{project}.firebaseapp.com",
         },
+        "ownerEnabled": any(
+            email.strip() for email in os.environ.get("TINKILI_OWNER_EMAILS", "").split(",")
+        ),
         "appCheckKey": _required("FIREBASE_APP_CHECK_KEY"),
     }
 
@@ -71,10 +76,7 @@ def _local(request, response):
     host = request.url.hostname
     peer = request.client.host if request.client else ""
     if not (
-        (
-            host in ("localhost", "127.0.0.1", "::1")
-            and peer in ("127.0.0.1", "::1", "testclient")
-        )
+        (host in ("localhost", "127.0.0.1", "::1") and peer in ("127.0.0.1", "::1", "testclient"))
         or (host == "testserver" and peer == "testclient")
     ):
         raise HTTPException(403, "Local mode is only available on this computer.")
@@ -129,12 +131,14 @@ def _principal(claims, ip):
     raise HTTPException(403, "This account cannot access Tinkili.")
 
 
-def identify(request: Request, response: Response) -> Principal:
+def _identify(request: Request, response: Response) -> Principal:
     settings = config()
     if settings["mode"] == "local":
         return _local(request, response)
 
-    method, _, token = request.headers.get("authorization", "").partition(" ")
+    # Cloud Run may intercept Authorization before Firebase receives the request.
+    bearer = request.headers.get("x-tinkili-identity", request.headers.get("authorization", ""))
+    method, _, token = bearer.partition(" ")
     if method.lower() != "bearer" or not token.strip():
         raise HTTPException(401, "Sign in to continue.")
     check = request.headers.get("x-firebase-appcheck")
@@ -153,9 +157,7 @@ def identify(request: Request, response: Response) -> Principal:
     except (ValueError, PyJWTError):
         raise HTTPException(403, "App verification failed.") from None
     except (FirebaseError, GoogleAuthError, RequestException):
-        raise HTTPException(
-            503, "App verification is temporarily unavailable."
-        ) from None
+        raise HTTPException(503, "App verification is temporarily unavailable.") from None
     if attestation.get("sub") != settings["firebase"]["appId"]:
         raise HTTPException(403, "App verification failed.")
     try:
@@ -169,7 +171,36 @@ def identify(request: Request, response: Response) -> Principal:
     ):
         raise HTTPException(401, "Sign in again to continue.") from None
     except (FirebaseError, GoogleAuthError, RequestException):
-        raise HTTPException(
-            503, "Sign-in verification is temporarily unavailable."
-        ) from None
+        raise HTTPException(503, "Sign-in verification is temporarily unavailable.") from None
     return _principal(claims, _ip(request))
+
+
+def branch(user, key):
+    if key not in STORES or not user.demo or user.role != "judge" or user.store_key != "lakshmi":
+        raise HTTPException(403, "Choose a store from the list.")
+    if key == "lakshmi":
+        return user
+    digest = sha256(f"{user.shop_id}|{key}".encode()).hexdigest()
+    return replace(user, shop_id="demo-" + digest, store_key=key)
+
+
+def identify(request: Request, response: Response) -> Principal:
+    user = _scoped(request, response)
+    if user.role != "shopper":
+        activity.identify(user.shop_id)
+    return user
+
+
+def _scoped(request: Request, response: Response) -> Principal:
+    user = _identify(request, response)
+    if any(len(request.headers.getlist(k)) > 1 for k in ("x-tinkili-shop", "x-tinkili-catalogue")):
+        raise HTTPException(403, "Open a single store at a time.")
+    target = request.headers.get("x-tinkili-shop")
+    key = request.headers.get("x-tinkili-catalogue")
+    if target is None:
+        return branch(user, key) if key is not None else user
+    if key is not None:
+        raise HTTPException(403, "Open a single store at a time.")
+    if not user.demo or not re.fullmatch(r"demo-[a-f0-9]{64}", target) or target == user.shop_id:
+        raise HTTPException(403, "Open a valid customer link.")
+    return Principal(user.uid, target, True, "shopper", user.ip)
