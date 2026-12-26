@@ -11,7 +11,8 @@ const browser = await chromium.launch(
   existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' },
 )
 try {
-  const page = await browser.newPage({ viewport: { width: 360, height: 740 } })
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 } })
+  const page = await context.newPage()
   page.setDefaultTimeout(4000)
   const errors = []
   page.on('pageerror', (err) => errors.push(err.message))
@@ -333,7 +334,11 @@ try {
   )
   assert(keys.flat().some((url) => url.endsWith('/index.html')))
   assert(keys.flat().every((url) => !url.includes('/api/')))
+  const offlineHome = await context.newPage()
   await page.context().setOffline(true)
+  await offlineHome.goto(base)
+  await offlineHome.getByRole('button', { name: 'Open counter', exact: true }).waitFor()
+  await offlineHome.close()
   await send('milk price')
   await page.getByRole('alert').waitFor()
   assert.equal(await input.inputValue(), 'milk price')
