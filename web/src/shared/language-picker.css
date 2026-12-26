@@ -340,3 +340,46 @@ body:has(.tk-language-modal[open]) #root {
     }
   }
 }
+.tk-engine {
+  display: grid;
+  gap: 5px;
+}
+.tk-engine > div {
+  display: flex;
+  padding: 3px;
+  background: var(--a-bed);
+  border-radius: 13px;
+}
+.tk-engine > div button {
+  flex: 1;
+  border-radius: 11px;
+  min-height: 38px;
+  font-size: 14px;
+  color: var(--a-grey);
+}
+.tk-engine > div [aria-pressed='true'] {
+  color: var(--a-key);
+  box-shadow: 0 1px 6px var(--a-shadow);
+  background: var(--a-paper);
+}
+.tk-engine small {
+  font-size: 13px;
+  color: var(--a-grey);
+}
+.tk-engine small button {
+  min-height: 36px;
+  color: var(--a-key);
+  font-weight: 650;
+  margin-inline-start: 4px;
+  text-decoration: underline;
+}
+@media (max-height: 640px) {
+  .tk-language-shell:has(.tk-engine) {
+    display: block;
+    overflow-y: auto;
+  }
+  .tk-language-shell:has(.tk-engine) footer {
+    position: sticky;
+    bottom: 0;
+  }
+}
