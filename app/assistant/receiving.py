@@ -40,8 +40,8 @@ def _local_words(text):
     )
     text = re.sub(r" (?:കൂടി )?(?:വന്നു|എത്തി)$| (?:और )?आए हैं$| (?:aur )?aaye hain$", " arrived", text)
     text = re.sub(r" (?:പാക്കറ്റ്|പാക്കറ്റുകൾ|पैकेट|पैक)(?= |$)", " packets", text)
-    if stock_command and not text.endswith(" arrived"):
-        text = f"add {text} to stock"
+    if stock_command:
+        text = f"add {text.removesuffix(' arrived')} to stock"
     return re.sub(r" (?:के|ke) (?=\d)", " ", text)
 
 
@@ -122,6 +122,10 @@ def _details(body, cat, day):
             return body, fields
 
 
+class UnknownWording(lang._Unclear):
+    pass
+
+
 def _match(body, cat):
     body = re.sub(r"\bmore ", "", body)
     shelf = re.search(r"(?:^| )(?:(?:at|on|in) )?(?:shelf )?([a-z]-? ?\d+)(?= |$)", body)
@@ -136,7 +140,7 @@ def _match(body, cat):
         if line:
             line.pop("qty")
     if not line:
-        raise lang._Unclear("Which item arrived? Say the exact product, pack size and quantity.")
+        raise UnknownWording("Which item arrived? Say the exact product, pack size and quantity.")
     if shelf:
         p = next(p for p in cat.products if p["id"] == line["item"])
         if shelf[1].replace(" ", "") != lang.normalize(p.get("shelf") or "").replace(" ", ""):
@@ -147,7 +151,7 @@ def _match(body, cat):
 
 
 def _parse(text, cat, day):
-    raw = text.lower().strip(" .!?।")
+    raw = text.lower().strip(" .!?？؟।")
     body = _local_words(raw)
     if _ARRIVAL.match(body):
         if re.search(r"[?？؟]", text) or re.match(
@@ -164,6 +168,8 @@ def _parse(text, cat, day):
     elif match := _ADD.fullmatch(body):
         body = match[1]
     elif _END.search(body) and not re.match(r"^(?:what|when|which|has|have|did|how|who|is) ", body):
+        if re.search(r"[?？؟]", text):
+            raise lang._Unclear("Check History for past deliveries. Say “received” to add stock.")
         body = _END.sub("", body)
     elif re.search(r"\b(?:add|put) (?:it|them|this) (?:to|in) (?:the )?(?:stock|inventory)$", body):
         body = re.sub(
@@ -183,7 +189,12 @@ def _parse(text, cat, day):
     if _NEGATIVE.search(raw) or re.search(r"\b(?:not|or|instead|without|minus)\b", raw):
         raise lang._Unclear("Check the delivery first. How many sellable units actually arrived?")
     body, fields = _details(body, cat, day)
-    line = _match(body.removesuffix(" today"), cat)
+    try:
+        line = _match(body.removesuffix(" today"), cat)
+    except UnknownWording as exc:
+        if fields:
+            raise lang._Unclear(str(exc)) from exc
+        raise
     _check_unit(cat, line["item"], fields.pop("cost_unit", None))
     return {"type": "receive", **line, **fields}
 
@@ -247,7 +258,7 @@ def _resume(raw, previous, cat):
     return state
 
 
-def turn(text, products, accounts, day, previous=None):
+def turn(text, products, accounts, day, previous=None, resolve=None):
     if not previous and not re.search(
         r"\b(?:receiv\w*|got|restocked|stock|inventory|delivered|arrived|came|aaye)\b|"
         r"വന്നു|എത്തി|സ്റ്റോക്കിൽ|स्टॉक|आए",
@@ -258,10 +269,15 @@ def turn(text, products, accounts, day, previous=None):
     cat = lang.Catalog(products, accounts)
     try:
         if previous:
-            update = _resume(text.lower().strip(" .!?।"), previous, cat)
+            update = _resume(text.lower().strip(" .!?？؟।"), previous, cat)
             if update:
                 return update
         return _parse(text, cat, day)
+    except UnknownWording as exc:
+        if resolve and not previous:
+            if action := resolve(("receive",)):
+                return action
+        return questions.clarify(str(exc))
     except lang._Unclear as exc:
         return questions.clarify(str(exc))
 
