@@ -32,6 +32,25 @@ try {
   assert.equal(await page.locator('.item-shelf .shelf-item').count(), 4)
   assert.equal(await page.locator('.store-grid .store-photo').count(), 4)
   assert.equal(await page.getByText('Buy again').count(), 0)
+  let resume
+  const delayed = new Promise((resolve) => {
+    resume = resolve
+  })
+  await page.route(
+    '**/api/stores/list',
+    async (route) => {
+      await delayed
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  const late = page.waitForResponse('**/api/stores/list')
+  await text('2 milk')
+  await click('Shop groceries')
+  resume()
+  assert.equal((await late).status(), 200)
+  await btn('Lakshmi Stores').waitFor()
+  assert.equal(await page.locator('.comparison, .active-pickup').count(), 0)
   await click('Stores')
   await click('Save store · Green Basket')
   await page.reload()
@@ -51,6 +70,11 @@ try {
   await totals(['₹94', '₹96'])
   await text('1 egg')
   await page.getByText('₹103', { exact: true }).first().waitFor()
+  await totals(['₹103'])
+  await text('1 egg')
+  const review = page.getByRole('dialog', { name: 'Review changes' })
+  await review.getByText('1 → 2').waitFor()
+  await review.getByRole('button', { name: 'Cancel' }).click()
   await totals(['₹103'])
   await click('Stores')
   await click('Green Basket')
