@@ -3,8 +3,9 @@
 import re
 import unicodedata
 
-from .item_sales import _period
-from .words import remove_label
+from app.assistant.words import remove_label
+from app.orders.questions import TOPICS as ORDER_TOPICS
+from app.reports.periods import period_for
 
 GUIDE = "Try asking what’s in stock, what to reorder, or which items sold today."
 PACK = "Which product? Give the exact name and pack shown in Stock."
@@ -12,7 +13,7 @@ WINDOW = "Choose today, the last 7 days or the last 30 days."
 SCOPE = "I can show units sold for that product or the sales total for the whole shop."
 PRODUCT = {"stock", "price", "expiry", "inventory", "restock", "units", "profit"}
 TOPICS = sorted(
-    PRODUCT
+    PRODUCT | ORDER_TOPICS
     | {
         "items_sold",
         "top",
@@ -62,6 +63,10 @@ items_sold = what sold, itemised sales. units = how many of ONE named item sold,
 top = best sellers, slow = slow sellers, unsold = zero recorded sales, bills = count of sales.
 revenue = general sales summary only, profit = gross profit, cash/upi/online/credit_sales = sales by
 one payment type. credit = outstanding debts. requests = unmet customer demand. pickups = pickup sales.
+order_placed = incoming order count, order_packed = orders marked ready, order_collected = completed
+shop handovers, order_queue = currently open orders by status, order_delivery = delivery enquiries.
+order_to_pack = paid awaiting packing, order_packing = in progress now, order_ready = awaiting pickup now.
+Only unfiltered order counts are supported. Never treat orders as bills or pickup sales.
 advice = recommendations to improve sales. price = selling prices. help = how to use this assistant.
 stock_value = value of available inventory at current selling prices. average_bill = average spend
 per completed bill or basket. margin = gross margin percentage. collected = old debts repaid.
@@ -97,7 +102,7 @@ def clarify(message=GUIDE):
 
 
 def scoped(topic, text, item=None):
-    period = _period(text)
+    period = period_for(text)
     if not period:
         return clarify(WINDOW)
     if item and topic not in PRODUCT:
