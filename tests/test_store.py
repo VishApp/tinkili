@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from app import store
+from app.platform import store
 
 
 @pytest.fixture
