@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { comparisonText } from '../src/customer/discovery.ts'
-import { combine, compare, suggestion, shelf, changed, wanted, sameBasket } from '../src/customer/market.ts'
+import {
+  combine,
+  compare,
+  suggestion,
+  shelf,
+  changed,
+  wanted,
+  sameBasket,
+} from '../src/customer/market.ts'
 const milk = { id: 'milk', name: 'Milk', unit: 'pack', price: 28, qty: 4 }
 const bread = { id: 'bread', name: 'Bread', unit: 'loaf', price: 40, qty: 5 }
 const a = { sessionId: 'aa', key: 'lakshmi', products: [milk, bread] }
@@ -75,4 +83,17 @@ test('explicit comparisons and additions preserve the list without treating ques
     ),
     undefined,
   )
+})
+
+test('discovery ranks available products and suggests a pair a single shop can supply', () => {
+  const fruit = { id: 'plum', name: 'Plum', unit: 'piece', price: 20, qty: 8 }
+  const spice = { id: 'leaf', name: 'Mint', unit: 'bunch', price: 5, qty: 1 }
+  const local = { sessionId: 'x', key: 'x', products: [spice, fruit] }
+  const other = { sessionId: 'y', key: 'y', products: [{ ...fruit, price: 10 }] }
+  assert.equal(shelf([local, other])[0].product.price, 10)
+  const pick = suggestion([other, local])
+  assert.equal(pick.match.shop, local)
+  assert.deepEqual(pick.match.items, [wanted(fruit), wanted(spice)])
+  assert.equal(pick.match.total, 25)
+  assert.equal(suggestion([other]), undefined)
 })
