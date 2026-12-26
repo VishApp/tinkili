@@ -75,6 +75,8 @@ class Plan(BaseModel):
     inputLang: str | None = Field(None, min_length=1, max_length=12)
     replyLang: str | None = Field(None, min_length=1, max_length=12)
     context: ReportContext | None = None
+    history: list[ReportContext] = Field(default_factory=list, max_length=4)
     reconsider: bool = False
+    answerField: Literal["name", "qty", "price", "unit"] | None = None
     guide: product_guide.Guide | None = None
     receipt: str | None = Field(None, min_length=1, max_length=128)
