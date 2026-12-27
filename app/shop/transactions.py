@@ -16,11 +16,14 @@ from app.shop.domain import (
     daily,
     day_after,
     day_value,
+    discard_expired,
     keys_for,
+    line_value,
     money,
     norm,
     out_on,
     product,
+    quantity,
     requested_item,
     rs,
     sellable,
@@ -35,6 +38,7 @@ FIELDS = {
     "change": "items",
     "product": "item name price cost qty unit aliases barcode shelf expiry photo",
     "receive": "item qty cost expiry supplier paid due",
+    "writeoff": "item qty",
     "payment": "customer supplier amount method",
     "request": "name qty",
     "shared": "item",
@@ -76,10 +80,10 @@ def items(s, a, change=False):
             "Each line needs an item and a quantity.",
         )
         p = product(s, row["item"])
-        n = count(row["qty"], change)
+        n = quantity(row["qty"], p["unit"], change)
         if change:
             check(p["id"] not in result, "Enter one correction per item.")
-        result[p["id"]] = count(result.get(p["id"], 0) + n, change)
+        result[p["id"]] = quantity(round(result.get(p["id"], 0) + n, 3), p["unit"], change)
     return result
 
 
@@ -116,7 +120,7 @@ def combine(s, a, draft=None):
             check(k in current, "This item is not on the selected bill.")
             current[k] = n
         else:
-            current[k] = count(current.get(k, 0) + n)
+            current[k] = quantity(round(current.get(k, 0) + n, 3), s["products"][k]["unit"])
     check(any(current.values()), "Use Cancel to clear this bill.")
     if draft and a.get("customer") and draft.get("customer"):
         check(
@@ -142,7 +146,7 @@ def bill_question(s, a, draft, *, explicit_add=False):
         return None
 
     def total(rows):
-        return sum(s["products"][k]["price"] * n for k, n in rows.items())
+        return sum(line_value(s["products"][k]["price"], n) for k, n in rows.items())
 
     if a["type"] == "payment":
         if not named:
@@ -213,13 +217,14 @@ def sale(s, a, day, *, online_prices=None):
     for k, n in quantities.items():
         p = s["products"][k]
         price = p["price"] if online_prices is None else online_prices[k]
-        value = price * n
+        value = line_value(price, n)
+        check(value > 0, "The line total must be at least one paisa.")
         amount += value
         cost, missing, used = take(p, n, day)
         d["unknown"] += missing
-        margin = (n - missing) * price - cost
+        margin = line_value(price, round(n - missing, 3)) - cost
         d["profit"] += margin
-        d["units"][k] = d["units"].get(k, 0) + n
+        d["units"][k] = round(d["units"].get(k, 0) + n, 3)
         d["margins"][k] = d["margins"].get(k, 0) + margin
         lines.append(f"{n} × {p['name']} · {rs(value)} · {available(p, day)} left")
         if len(used) > 1:
@@ -282,7 +287,7 @@ def replenish(p, n, expiry, day):
             None,
         )
         if b:
-            b["qty"] += n
+            b["qty"] = round(b["qty"] + n, 3)
         else:
             p["batches"].append(batch(n, expiry, p["cost"]))
         check(sellable(p, day) <= 1_000_000, "Check the stock count.")
@@ -341,7 +346,7 @@ def edit_product(s, a, day):
                 f"Name, barcode or alias already belongs to {other['name']}.",
             )
     before = available(p, day)
-    qty = count(a["qty"], True) if "qty" in a else before
+    qty = quantity(a.get("qty", before), p["unit"], True)
     expiry = day_value(a.get("expiry"), day)
     if p.get("reserved"):
         check(
@@ -355,9 +360,9 @@ def edit_product(s, a, day):
         )
         p["batches"][0]["expiry"] = expiry
     if qty < before:
-        take(p, before - qty, day)
+        take(p, round(before - qty, 3), day)
     else:
-        replenish(p, qty - before, expiry, day)
+        replenish(p, round(qty - before, 3), expiry, day)
     check(new or p != old, "This item already has those details.")
     s["products"][p["id"]] = p
     lines = [
@@ -384,17 +389,17 @@ def edit_product(s, a, day):
 
 def receive(s, a, day):
     p = product(s, a.get("item"))
-    n = count(a.get("qty"))
+    n = quantity(a.get("qty"), p["unit"])
     expiry = day_value(a.get("expiry"), day)
     before = available(p, day)
     if "cost" in a:
         p["cost"] = money(a["cost"], True)
     replenish(p, n, expiry, day)
-    lines = [f"{before} → {before + n} available"]
+    lines = [f"{before} → {available(p, day)} available"]
     if expiry:
         lines.append("Expiry · " + expiry)
     if p["cost"] is not None:
-        value = p["cost"] * n
+        value = line_value(p["cost"], n)
         paid = money(a["paid"], True) if "paid" in a else None
         if paid is None:
             check(not a.get("supplier") and not a.get("due"), "How much did you pay the supplier?")
@@ -424,7 +429,7 @@ def receive(s, a, day):
     k = p["id"]
     rule = s["shopping"].get(k)
     if rule and not rule["watch"]:
-        rule["qty"] = max(0, rule["qty"] - n)
+        rule["qty"] = max(0, round(rule["qty"] - n, 3))
     return f"Receive {n} × {p['name']}", lines
 
 
@@ -459,6 +464,22 @@ def update(s, a, day):
         ]
     if t == "product":
         return edit_product(s, a, day)
+    if t == "writeoff":
+        p = product(s, a.get("item"))
+        n = quantity(a.get("qty"), p["unit"])
+        before = available(p, day)
+        # Expired units can't be sold, so a write-off clears them before any sellable stock.
+        expired_cost, expired_unknown, expired = discard_expired(p, n, day)
+        rest = round(n - sum(k for k, _ in expired), 3)
+        cost, unknown, used = take(p, rest, day) if rest else (0, 0, [])
+        cost += expired_cost
+        unknown = round(unknown + expired_unknown, 3)
+        return f"Write off {n} × {p['name']}", [
+            f"{before} → {available(p, day)} available",
+            "Cost unknown · no sale" if unknown else f"{rs(cost)} at cost · no sale",
+            *(f"{k} expired {expiry}" for k, expiry in expired),
+            *used,
+        ]
     if t == "receive":
         return receive(s, a, day)
     if t == "payment":
@@ -576,6 +597,7 @@ def execute(s, a, day, demo):
                 o["status"] not in ("paid", "packing", "ready")
                 and not (o["status"] == "accepted" and o.get("checkout"))
                 and not o.get("verifying")
+                and (o.get("refund") or {}).get("status") not in {"pending", "requested", "failed"}
                 for o in s.get("orders", {}).values()
             ),
             "Finish payment checks and paid pickups before resetting shop data.",
