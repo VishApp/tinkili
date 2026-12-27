@@ -6,6 +6,7 @@ import { shopText } from './shopText'
 
 export type Screen =
   | 'home'
+  | 'stockCheck'
   | 'orders'
   | Tab
   | 'waiting'
