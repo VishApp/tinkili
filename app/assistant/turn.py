@@ -731,6 +731,18 @@ def interpret(interpreter, shop, day, previous, db):
             # request is a delivery whose count is asked for; the review shows the change.
             raw, kind = {"type": "receive", "item": raw["item"]}, "receive"
         elif Counter(Decimal(str(n)) for n in amounts if n or kind == "product") - available:
+            named = [cat.item(line.get("item", "")) for line in raw.get("items", [])]
+            if (
+                kind == "sale"
+                and len(named) == 1
+                and named[0]
+                and not sarvam.numbers(re.sub(language._SIZE, " ", language.normalize(text)))
+            ):
+                # "Add some oil 500 ml" can mean the bill or the shelf, and no count was said.
+                raise ValueError(
+                    f"{shop['products'][named[0]]['name']} · How many? Say a number for the bill, "
+                    "or say “to stock” to add a delivery."
+                )
             raise ValueError("Please check the amount and quantity.")
     if kind == "receive":
         try:
