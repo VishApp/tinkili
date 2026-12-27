@@ -22,13 +22,14 @@ def _keys():
     return os.environ["RAZORPAY_TEST_KEY_ID"], os.environ["RAZORPAY_TEST_KEY_SECRET"]
 
 
-def _request(path, body=None):
+def _request(path, body=None, *, headers=None):
     try:
         r = httpx.request(
             "GET" if body is None else "POST",
             "https://api.razorpay.com/v1/" + path,
             json=body,
             auth=_keys(),
+            headers=headers,
             timeout=12,
         )
         r.raise_for_status()
@@ -52,7 +53,8 @@ def create(order_id: str, amount_paise: int, receipt: str) -> dict:
     }
     result = _request("orders", body)
     if (
-        result.get("amount") != amount_paise
+        type(result.get("amount")) is not int
+        or result.get("amount") != amount_paise
         or result.get("currency") != "INR"
         or not re.fullmatch("order_[a-zA-Z0-9]+", str(result.get("id")))
     ):
@@ -60,7 +62,7 @@ def create(order_id: str, amount_paise: int, receipt: str) -> dict:
     return dict(id=result["id"], amount=amount_paise, currency="INR", keyId=key)
 
 
-def verify(order_id: str, amount_paise: int, checkout_id: str, data: dict) -> str:
+def signed_reference(order_id: str, checkout_id: str, data: dict) -> str:
     _, secret = _keys()
     payment = data.get("razorpay_payment_id") or ""
     signature = data.get("razorpay_signature") or ""
@@ -79,6 +81,11 @@ def verify(order_id: str, amount_paise: int, checkout_id: str, data: dict) -> st
     ).hexdigest()
     if not hmac.compare_digest(signature, expected):
         raise HTTPException(422, "Payment verification failed.")
+    return payment
+
+
+def verify(order_id: str, amount_paise: int, checkout_id: str, data: dict) -> str:
+    payment = signed_reference(order_id, checkout_id, data)
     return _capture(_request("payments/" + payment), checkout_id, amount_paise, payment)
 
 
@@ -86,8 +93,10 @@ def _capture(result, checkout_id, amount_paise, payment):
     if (
         result.get("order_id") != checkout_id
         or result.get("id") != payment
+        or type(result.get("amount")) is not int
         or result.get("amount") != amount_paise
         or result.get("currency") != "INR"
+        or type(result.get("amount_refunded", 0)) is not int
         or result.get("amount_refunded", 0)
         or result.get("status") != "captured"
         or result.get("captured") is not True
@@ -103,10 +112,17 @@ def recover(checkout_id, amount_paise):
     items = data.get("items")
     if (
         not isinstance(items, list)
+        or type(data.get("count")) is not int
         or data.get("count") != len(items)
         or any(not isinstance(item, dict) or item.get("order_id") != checkout_id for item in items)
     ):
         raise HTTPException(502, "Payment status is unavailable. Stock remains reserved.")
+    if any(
+        item.get("status") not in ("failed", "captured")
+        or (item["status"] == "failed" and item.get("captured", False) is not False)
+        for item in items
+    ):
+        raise HTTPException(409, "Unresolved payment attempt. Stock remains reserved.")
     captured = [item for item in items if item.get("status") == "captured"]
     if len(captured) == 1:
         payment = captured[0].get("id")
@@ -115,3 +131,31 @@ def recover(checkout_id, amount_paise):
     if any(item.get("status") != "failed" for item in items):
         raise HTTPException(409, "Payment is still being checked. Stock remains reserved.")
     return None
+
+
+def refund(payment, amount, refund_id=None, attempt=0):
+    if not re.fullmatch(r"pay_[a-zA-Z0-9]{6,56}", payment):
+        raise HTTPException(409, "Check the payment reference.")
+    if refund_id:
+        if not re.fullmatch(r"rfnd_[a-zA-Z0-9]{1,64}", refund_id):
+            raise HTTPException(409, "Check the refund reference.")
+        result = _request(f"payments/{payment}/refunds/{refund_id}")
+    else:
+        seed = f"tinkili:full-refund:{payment}" + (f":{attempt}" if attempt else "")
+        identity = hashlib.sha256(seed.encode()).hexdigest()[:32]
+        result = _request(
+            f"payments/{payment}/refund",
+            {"amount": amount, "receipt": identity},
+            headers={"X-Refund-Idempotency": identity},
+        )
+    if (
+        not re.fullmatch(r"rfnd_[a-zA-Z0-9]{1,64}", str(result.get("id")))
+        or (refund_id and result["id"] != refund_id)
+        or result.get("payment_id") != payment
+        or type(result.get("amount")) is not int
+        or result.get("amount") != amount
+        or result.get("currency") != "INR"
+        or result.get("status") not in {"pending", "processed", "failed"}
+    ):
+        raise HTTPException(502, "Refund confirmation is unavailable. Check again.")
+    return {"id": result["id"], "status": result["status"], **({"attempt": attempt} if attempt else {})}
