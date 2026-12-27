@@ -3,7 +3,7 @@
 import re
 from datetime import date, timedelta
 
-from app.shop.domain import count, money, rupees
+from app.shop.domain import line_value, money, quantity, rupees
 
 from . import language as lang
 from . import product_guide, questions
@@ -376,11 +376,11 @@ def prepare(action, products):
         return "packSize"
     if "qty" not in action:
         return "qty"
-    count(action["qty"])
-    cost = action.get("cost", p.get("cost"))
+    quantity(action["qty"], p["unit"])
+    cost = action.get("cost", p.get("cost") if p.get("costKnown", True) else None)
     if ("supplier" in action or "paid" in action or "full" in action) and cost is None:
         return "cost"
-    total = rupees(money(cost, True) * action["qty"]) if cost is not None else None
+    total = rupees(line_value(money(cost, True), action["qty"])) if cost is not None else None
     if action.get("full"):
         action["paid"] = total
         del action["full"]
