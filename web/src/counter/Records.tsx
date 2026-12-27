@@ -125,7 +125,14 @@ export function Credit({ route }: { route: Route }) {
   const show = (amount: number) => (hide ? '••••' : money(amount))
   return (
     <>
-      <Title action={<Reveal />}>{t('Credit')}</Title>
+      <Title action={
+        <div className="row">
+          <button className="link" onClick={() => open('today')}>
+            <Icon name="back" size={17} />{t('Today')}
+          </button>
+          <Reveal />
+        </div>
+      }>{t('Credit')}</Title>
       <Options
         choices={[
           ['credit', t('To collect')],
@@ -553,7 +560,14 @@ export function Reports({ route }: { route: Route }) {
     )
   return (
     <>
-      <Title action={<Reveal />}>
+      <Title action={
+        <div className="row">
+          <button className="link" onClick={() => open('credit')}>
+            <Icon name="book" size={18} />{t('Credit')}
+          </button>
+          <Reveal />
+        </div>
+      }>
         {t('Sales')} · {report.sales} {t('Bill').toLowerCase()}
         {!english || report.sales === 1 ? '' : 's'}
       </Title>
