@@ -1,0 +1,195 @@
+.counter.welcome {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  background:
+    radial-gradient(ellipse 68% 45% at 50% 44%, light-dark(#ecebff, #262554), transparent),
+    linear-gradient(160deg, var(--a-cloud), var(--a-paper) 64%);
+}
+.welcome .voice-pane {
+  grid-area: 1 / 1;
+  background: transparent;
+  overflow: auto;
+  padding-block: env(safe-area-inset-top) 0;
+  margin: 0;
+  scrollbar-width: thin;
+}
+.welcome .brandbar {
+  flex: none;
+  padding-top: 12px;
+  align-items: flex-start;
+}
+.welcome .voice-context .brand {
+  font-size: 24px;
+}
+.welcome .voice-context .brand svg {
+  width: 34px;
+  height: 34px;
+}
+.welcome .voice-context .store-choice {
+  font-size: 14px;
+}
+.welcome .voice-context .store-choice svg:first-child {
+  display: block;
+}
+.welcome .ask {
+  flex: 1 0 auto;
+  justify-content: center;
+  align-self: center;
+  width: min(100%, 620px);
+  padding: 12px var(--g) clamp(36px, 10dvh, 100px);
+  gap: 16px;
+}
+.welcome .voice-greeting {
+  font-size: clamp(20px, 5.5vw, 25px);
+  font-weight: 540;
+  color: var(--a-grey);
+  text-align: center;
+  letter-spacing: -.55px;
+  line-height: 1.4;
+}
+.welcome .voice-rail {
+  border: none;
+  padding: 0;
+  background: none;
+  flex-direction: column;
+  gap: 19px;
+}
+.welcome .voice-rail .speak {
+  --diameter: clamp(108px, min(38vw, 20dvh), 164px);
+  flex: none;
+  width: 100%;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+}
+.welcome .voice-rail .aurora,
+.welcome .voice-rail .mic-space {
+  display: flex;
+  height: calc(var(--diameter) + 80px);
+}
+.welcome .voice-rail .aurora {
+  width: calc(100% + 2 * var(--g));
+  left: calc(-1 * var(--g));
+}
+.welcome .voice-rail .orb {
+  --speak-size: var(--diameter);
+  background:
+    radial-gradient(ellipse 60% 42% at 45% 5%, #d6e4ffb3, transparent),
+    radial-gradient(ellipse 56% 38% at 52% 99%, #7dbfff85, transparent),
+    linear-gradient(155deg,#8b9dff 5%,#665cff 38%,#473bdc 71%,#846bff);
+  box-shadow:
+    inset 0 1px 3px 1px #ffffffd9, inset 0 -4px 12px #c1b8ff99,
+    inset 2px 4px 20px #c6ebff80, 0 0 0 5px #acaeff26,
+    0 0 0 6px #c2caff52, 0 0 28px #6657ff66, 0 0 50px #5263ff44;
+}
+.welcome .voice-rail .orb::before {
+  content: '';
+  position: absolute;
+  inset: -18px;
+  border: 1px solid color-mix(in srgb,var(--a-key) 32%,transparent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 13px #949bff12;
+}
+.welcome .voice-rail .orb svg {
+  width: 45%;
+  height: 45%;
+}
+.welcome .voice-rail .speak-label {
+  position: static;
+  clip-path: none;
+  font-size: clamp(28px, 8vw, 36px);
+  text-align: center;
+  letter-spacing: -1.15px;
+  font-weight: 700;
+}
+.welcome:not([lang='en']) .voice-rail .speak-label {
+  font-size: clamp(23px, 6.8vw, 31px);
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.welcome .voice-rail .type-toggle {
+  width: auto;
+  color: var(--a-key);
+  padding: 10px 18px;
+  font-weight: 550;
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--a-wash) 65%, transparent);
+  gap: 9px;
+}
+.welcome .typebar, .welcome .record-actions {
+  width: min(100%, 420px);
+}
+.welcome .record-actions {
+  justify-content: space-evenly;
+  flex: none;
+  margin: 0;
+}
+.welcome .work {
+  grid-area: 2 / 1;
+  max-height: 40dvh;
+  border-radius: 0;
+  padding-block: 0;
+  background: none;
+  box-shadow: none;
+}
+.welcome .work > :not([hidden]):not(.content) {
+  margin: 0 auto 12px;
+  width: min(100%, 520px);
+  flex: none;
+}
+.counter.welcome .nav:has(.order-tab) {
+  grid-area: 3 / 1;
+  padding-inline: max(8px, (100% - 580px) / 2);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .welcome .speak:not(.hear) .orb::before {
+    animation: home-pulse 2.7s ease-in-out infinite alternate;
+  }
+  .welcome .speak:not(.hear) .aurora g {
+    transform-origin: center;
+    animation: home-wave 4s ease-in-out infinite alternate;
+  }
+  @keyframes home-pulse {
+    from { transform: scale(.96); opacity: .5 }
+    to { transform: scale(1.055); opacity: 1 }
+  }
+  @keyframes home-wave {
+    from { transform: scaleY(.78) }
+    to { transform: scaleY(1.06) }
+  }
+}
+@media (max-height: 600px) {
+  .welcome .ask { padding-block: 6px 16px; gap: 8px }
+  .welcome .voice-rail { gap: 9px }
+  .welcome .voice-rail .speak { --diameter: 86px; gap: 2px }
+  .welcome .voice-rail :is(.mic-space, .aurora) { height: 144px }
+  .welcome .voice-greeting { display: none }
+}
+@media (max-height: 450px) {
+  .welcome .voice-rail .speak { flex-direction: row; justify-content: center; gap: 12px; --diameter: 44px }
+  .welcome .voice-rail .mic-space { height: 50px }
+  .welcome .voice-rail .aurora, .welcome .voice-rail .orb::before { display: none }
+  .welcome .voice-rail .speak .speak-label { font-size: 17px }
+}
+@media (min-width: 621px) {
+  .welcome .voice-rail .aurora {
+    mask-image: linear-gradient(to right, transparent, black 16%, black 84%, transparent);
+  }
+}
+@media (min-width: 800px) {
+  .welcome .ask { padding-block: 6px clamp(18px, 4dvh, 36px) }
+  .welcome .voice-rail .speak { --diameter: clamp(90px, 17dvh, 156px) }
+}
+@media (max-width: 365px) {
+  .welcome .voice-context .store-choice svg:first-child { display: none }
+  .welcome .controls { flex: none }
+  .welcome .tk-language-trigger { max-width: 107px }
+}
+.nav .navlabel {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: center;
+  line-height: 1.3;
+}
