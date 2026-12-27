@@ -3,9 +3,9 @@
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.shop.domain import available, check, day_after, product, rs
+from app.shop.domain import available, check, day_after, line_value, product, rs
 
-from .periods import SPANS
+from .windows import LABEL, LABELS, bounds, comparison
 
 METRICS = {
     "revenue": ("Sales", "₹"),
@@ -21,8 +21,6 @@ METRICS = {
     "credit_sales": ("Credit sales", "₹"),
     "collected": ("Old credit collected", "₹"),
 }
-
-LABEL = {"day": "Today", "yesterday": "Yesterday", "week": "Last 7 days", "month": "Last 30 days"}
 
 
 def _measure(rows, metric, item):
@@ -83,7 +81,7 @@ def _localized(card, title, lines):
 
 def _stock_value(shop, day, lang):
     rows = sorted(
-        ((x["name"], x["price"] * available(x, day)) for x in shop["products"].values()),
+        ((x["name"], line_value(x["price"], available(x, day))) for x in shop["products"].values()),
         key=lambda row: -row[1],
     )
     amount = rs(sum(n for _, n in rows))
@@ -114,12 +112,7 @@ def _stock_value(shop, day, lang):
 
 def _average_bill(card, lang, period, rows, span, current):
     ml = lang == "ml"
-    when = {
-        "day": ("ഇന്ന്", "आज"),
-        "yesterday": ("ഇന്നലെ", "कल"),
-        "week": ("കഴിഞ്ഞ 7 ദിവസം", "पिछले 7 दिन"),
-        "month": ("കഴിഞ്ഞ 30 ദിവസം", "पिछले 30 दिन"),
-    }[period][0 if ml else 1]
+    when = LABELS[period][1 if ml else 2]
     amount = rs(current) if current is not None else ("കണക്കില്ല" if ml else "डेटा नहीं है")
     lines = [f"{when} · {amount}"]
     if len(rows) < span:
@@ -159,14 +152,16 @@ def render(shop, spec, day, lang="en"):
         mode = "auto"
     if (
         mode == "auto"
-        and period != "yesterday"
+        and (period != "yesterday" or topic not in METRICS)
         and topic not in {"average_bill", "margin", "collected", "units_total"}
     ):
         return None
     check(topic in METRICS, "Try comparing sales, profit, bills or units sold.")
-    check(period in SPANS, "Choose today, yesterday, the last 7 or the last 30 days.")
-    end = day_after(day, -1) if period == "yesterday" else day
-    span = SPANS[period]
+    check(period in LABEL, "Choose a supported report period.")
+    if mode == "compare":
+        end, prior, span = comparison(day, period)
+    else:
+        end, span = bounds(day, period)
     title, unit = METRICS[topic]
     item = spec.get("item")
     if item:
@@ -182,9 +177,16 @@ def render(shop, spec, day, lang="en"):
         return dates, rows, _measure(rows, topic, item)
 
     dates, rows, current = window(end)
-    lines = [f"{LABEL[period]} · {_format(current, unit)}"]
+    current_label = LABEL[period]
+    if mode == "compare" and period not in ("day", "yesterday"):
+        current_label = (
+            f"{span} complete days"
+            if period in {"week", "month"}
+            else f"{current_label} · {span} complete days"
+        )
+    lines = [f"{current_label} · {_format(current, unit)}"]
     if mode == "compare":
-        previous_dates, before, previous = window(day_after(end, -span))
+        previous_dates, before, previous = window(prior)
         label = (
             "Yesterday"
             if period == "day"
@@ -192,12 +194,12 @@ def render(shop, spec, day, lang="en"):
             if span > 1
             else "Day before"
         )
-        points = [(label, previous), (LABEL[period], current)]
+        points = [(label, previous), (current_label, current)]
         lines.append(f"{label} · {_format(previous, unit)}")
-        if span > 1:
+        if period not in ("day", "yesterday"):
             lines.extend(
                 f"{name} · {window_dates[0]} to {window_dates[-1]}"
-                for name, window_dates in ((LABEL[period], dates), (label, previous_dates))
+                for name, window_dates in ((current_label, dates), (label, previous_dates))
             )
         if len(before) == len(rows) == span and current is not None and previous is not None:
             diff = current - previous
@@ -248,9 +250,55 @@ def render(shop, spec, day, lang="en"):
     if topic == "units_total":
         lines.append("Counts each product in its selling unit.")
     result = _card(title, lines, points, unit)
-    if period != "yesterday" and topic in {"average_bill", "margin", "units_total", "collected"}:
-        result["context"] = {"kind": topic, "period": period, "view": mode}
+    if topic in {
+        "average_bill",
+        "margin",
+        "units_total",
+        "collected",
+        "revenue",
+        "units",
+        "profit",
+        "bills",
+    }:
+        result["context"] = {
+            "kind": "sales" if topic == "revenue" else topic,
+            "period": period,
+            "view": mode,
+        }
+        if item:
+            result["context"]["item"] = item
         result["period"] = period
     if topic == "average_bill" and mode == "auto" and lang in {"ml", "hi", "hinglish"}:
         return _average_bill(result, lang, period, rows, span, current)
     return result
+
+
+def contribution(shop, spec, day):
+    """Compare recorded gross profit for products sold, retaining ties."""
+    period = spec.get("period", "day")
+    check(spec.get("view", "auto") in {"auto", "breakdown"}, "Use one period to rank products.")
+    end, span = bounds(day, period)
+    start = day_after(end, 1 - span)
+    days = [row for dt, row in shop["days"].items() if start <= dt <= end]
+    check(
+        not any(row["unknown"] for row in days),
+        "Some purchase costs are missing. I can’t rank profit reliably.",
+    )
+    totals = {
+        sku: sum(row["margins"].get(sku, 0) for row in days)
+        for sku in shop["products"]
+        if any(row["units"].get(sku) for row in days)
+    }
+    highest = spec["topic"] == "highest_profit"
+    title = f"{LABEL[period]} · {'Highest' if highest else 'Lowest'} gross profit"
+    context = {"kind": spec["topic"], "period": period}
+    rows = []
+    if totals:
+        extreme = (max if highest else min)(totals.values())
+        winners = [sku for sku, margin in totals.items() if margin == extreme]
+        if len(winners) == 1:
+            context["item"] = winners[0]
+        rows = [(shop["products"][sku]["name"], extreme) for sku in winners]
+    lines = [f"{name} · {_format(value, '₹')}" for name, value in rows]
+    card = _card(title, lines or ["No sales recorded in this period."], rows, "₹")
+    return {**card, "period": period, "context": context}
