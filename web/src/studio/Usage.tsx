@@ -42,6 +42,7 @@ export type UsageData = {
     accountCount: number
     accountPaise: number
     accountCalls: number
+    shopPaise?: number
     networkPaise: number
     networkCalls: number
   }
@@ -106,6 +107,12 @@ function Budget({ budget: b }: { budget: UsageData['budget'] }) {
             {money(b.accountPaise)} or {count(b.accountCalls, 'call')}
           </dd>
         </div>
+        {b.shopPaise !== undefined && (
+          <div>
+            <dt>Per shop</dt>
+            <dd>{money(b.shopPaise)}</dd>
+          </div>
+        )}
         <div>
           <dt>Per network</dt>
           <dd>
@@ -508,9 +515,9 @@ export function Usage({ view, data, directory, time, showUsers, reset }: Props) 
             )}
           </div>
           <p className="usage-context">
-            Tinkili measures audio and characters sent to Sarvam. Token counts come from provider replies.
-            Rupee amounts are budget estimates, including failed and pending calls. Studio has no
-            access to provider invoices or hosting charges.
+            Estimates use sent audio, characters and reported tokens at Sarvam’s pay-as-you-go
+            and introductory 105B rates. Failed, pending and unreported calls keep the reserved
+            amount. Invoices and hosting costs are unavailable.
           </p>
           {data.days > 1 && <Daily days={data.daily} />}
           <div className="usage-split">
