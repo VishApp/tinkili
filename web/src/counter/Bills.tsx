@@ -61,19 +61,20 @@ function Quantity({ product, qty }: { product: Product; qty: number }) {
       <button
         type="button"
         aria-label={'Remove one ' + t(product.name)}
-        onClick={() => change(qty - 1)}
+        onClick={() => change(Math.max(0, Number((qty - 1).toFixed(3))))}
       >
         <Icon name="minus" size={30} />
       </button>
       <input
         aria-label={t(product.name) + ' quantity'}
-        inputMode="numeric"
+        inputMode="decimal"
         value={text ?? qty}
         type="text"
-        maxLength={5}
+        maxLength={11}
         onFocus={(e) => e.target.select()}
         onChange={(e) => {
-          const value = e.target.value.replace(/[^0-9]/g, '')
+          const value = e.target.value
+          if (!/^\d*(?:\.\d{0,3})?$/.test(value)) return
           set(value)
           if (Number(value) > 0) change(Number(value))
         }}
@@ -85,7 +86,7 @@ function Quantity({ product, qty }: { product: Product; qty: number }) {
       <button
         type="button"
         aria-label={'Add one ' + t(product.name)}
-        onClick={() => change(qty + 1)}
+        onClick={() => change(Number((qty + 1).toFixed(3)))}
       >
         <Icon name="add" size={30} />
       </button>
@@ -103,7 +104,7 @@ export function Catalogue({ stock = false }: { stock?: boolean }) {
   )
   function add(product: Product) {
     const qty = draft.sale.items.find((line) => line.item === product.id)?.qty ?? 0
-    edit(changeQty(draft.sale, product.id, qty + 1))
+    edit(changeQty(draft.sale, product.id, Number((qty + 1).toFixed(3))))
     open('bill')
   }
   return (
