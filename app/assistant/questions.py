@@ -1,10 +1,12 @@
 """Read-only report selection. Quantities and money always come from the ledger."""
 
 import re
+import sys
 import unicodedata
 
 from app.assistant.words import remove_label
 from app.orders.questions import TOPICS as ORDER_TOPICS
+from app.platform import checks
 from app.reports.periods import SPANS, period_for, restock_window
 from app.reports.windows import PERIODS
 
@@ -109,6 +111,7 @@ def interrogative(raw):
 
 
 def clarify(message=GUIDE):
+    checks.record(checks.site(sys._getframe(1)))
     return {"type": "clarify", "message": message}
 
 
