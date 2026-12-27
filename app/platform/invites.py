@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.platform import activity, auth
+from app.shop.domain import clean
 
 router = APIRouter()
 User = Annotated[auth.Principal, Depends(auth.identify)]
@@ -28,24 +29,39 @@ def authorize(s, user):
         activity.identify(user.shop_id)
 
 
+class Invite(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    storeName: str | None = Field(default=None, min_length=1, max_length=60)
+
+
 class Join(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    token: str = Field(pattern=r"^demo-[0-9a-f]{64}\.[a-zA-Z0-9_-]{43}$")
+    token: str = Field(pattern=r"^(?:demo|owner)-[0-9a-f]{64}\.[a-zA-Z0-9_-]{43}$")
 
 
 def merchant(user):
-    if not user.demo or user.role != "judge":
+    if not auth.pickup_merchant(user):
         raise HTTPException(403, "Only the shopkeeper can invite a customer.")
 
 
 @router.post("/api/invite")
-def invite(request: Request, user: User):
+def invite(request: Request, user: User, body: Invite | None = None):
     merchant(user)
     secret = secrets.token_urlsafe(32)
+    name = body and body.storeName
+    if name is not None:
+        if user.demo:
+            raise HTTPException(403, "Only an owner can set the public shop name.")
+        try:
+            name = clean(name, "shop name", 60)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
 
     def issue(s):
         if not s:
             raise refused()
+        if name:
+            s["storeName"] = name
         s["invite"] = {"hash": digest(secret), "until": int(time.time()) + 600}
         return s, {"token": user.shop_id + "." + secret, "connected": len(s.get("buyers", {}))}
 
@@ -56,7 +72,7 @@ def invite(request: Request, user: User):
 def join(body: Join, request: Request, user: User):
     merchant(user)
     target, secret = body.token.split(".")
-    if user.store_key != "lakshmi" or any(
+    if not user.demo or user.store_key != "lakshmi" or any(
         target == auth.branch(user, k).shop_id for k in auth.STORES
     ):
         raise HTTPException(409, "Open this link in a different browser or a private window.")
@@ -100,14 +116,14 @@ def cancel_invite(request: Request, user: User):
 
 @router.post("/api/disconnect")
 def disconnect(request: Request, user: User):
-    if not user.demo:
-        raise refused()
+    if user.role != "shopper":
+        merchant(user)
 
     def clear(s):
         authorize(s, user)
         if not s:
             raise refused()
-        if user.role == "judge":
+        if auth.pickup_merchant(user):
             s.pop("buyers", None)
             s.pop("invite", None)
         else:
