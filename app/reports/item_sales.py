@@ -3,6 +3,7 @@
 import re
 
 from app.assistant.words import remove_label
+from app.platform import checks
 from app.shop.domain import check, day_after, norm, product
 
 from .periods import period_for
@@ -58,7 +59,7 @@ def sold_query(text, cat):
     if short and not named:
         return None
     if not (period := period_for(text)):
-        return {"type": "clarify", "message": "Choose today, the last 7 days or the last 30 days."}
+        return checks.clarification("Choose today, the last 7 days or the last 30 days.")
     if not item and re.fullmatch(
         r"(?:(?:today|aaj) )?how much (?:did|have) (?:i|we) (?:sell|sold)"
         r"(?: (?:(?:in|for) )?(?:the )?(?:this |last |past )?(?:today|week|month|7 days|30 days))?"
@@ -69,7 +70,7 @@ def sold_query(text, cat):
     if not item or re.search(
         r"\b(?:and|or|aur|except|excluding|online|offline|cash|upi|credit|before|after)\b", text
     ):
-        return {"type": "clarify", "message": "Which product? Give one exact pack name."}
+        return checks.clarification("Which product? Give one exact pack name.")
     return {"type": "query", "topic": "units", "item": item, "period": period}
 
 
