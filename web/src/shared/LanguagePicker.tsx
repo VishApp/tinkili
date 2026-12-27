@@ -2,6 +2,7 @@ import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { shopText } from './shopText'
 import { Icon } from './Art'
+import { spokenLanguages } from './api'
 import { deviceTrial, SpeechEngine } from './SpeechEngine'
 import { locales, localeOptions } from './languages'
 import './language-picker.css'
@@ -15,6 +16,7 @@ type Props = {
   onDevice: (enabled: boolean) => void
   disabled?: boolean
   counter?: boolean
+  voiceConfigured?: boolean
 }
 type Mode = 'Display' | 'Speech'
 const recentKey = 'tinkili-recent-languages'
@@ -35,10 +37,8 @@ export function replyCode(display: string, speech: string) {
   return id === 'or' ? 'od' : id
 }
 
-const spokenLocales = new Set('bn en gu hi kn ml mr od pa ta te'.split(' '))
-
 export function LanguagePicker({
-  display, speech, onDisplay, onSpeech, device, onDevice, disabled, counter,
+  display, speech, onDisplay, onSpeech, device, onDevice, disabled, counter, voiceConfigured,
 }: Props) {
   const popup = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -54,7 +54,7 @@ export function LanguagePicker({
   const spoken = locales[speech] || automatic
   const selected = mode === 'Display' ? visual : spoken
   const language = (speech === 'auto' ? visual : spoken).native
-  const available = spokenLocales.has(replyCode(display, speech))
+  const available = spokenLanguages.has(replyCode(display, speech))
   const reply = visual.id === 'ml'
     ? available ? 'അടുത്ത മറുപടി · കേൾക്കുക അമർത്തിയാൽ അപർണ വായിക്കും · ' + language : 'ഈ ഭാഷയിൽ മറുപടി എഴുത്തിൽ മാത്രം.'
     : visual.id === 'hi'
@@ -190,7 +190,11 @@ export function LanguagePicker({
               </div>
               {counter && (
                 <div className="reply-settings">
-                  <small aria-live="polite" dir="auto">{reply}</small>
+                  <small aria-live="polite" dir="auto">
+                    {available && voiceConfigured === false
+                      ? 'Voice is off for this counter. Listen shows supported languages.'
+                      : reply}
+                  </small>
                 </div>
               )}
               {deviceTrial && mode === 'Speech' && (
@@ -251,6 +255,7 @@ export function LanguagePicker({
               )}
               {choices.map(({ id, native, en }, index) => {
                 const checked = selected.id === id
+                const canListen = spokenLanguages.has(replyCode(display, id))
                 const label = term
                   ? index === 0
                     ? 'Search results'
@@ -268,6 +273,8 @@ export function LanguagePicker({
                       className="tk-language-choice"
                       aria-pressed={checked}
                       aria-label={mode + ' language: ' + en}
+                      aria-description={counter && mode === 'Speech'
+                        ? (canListen ? t('Listen') : 'Text only') : undefined}
                       onClick={() => choose(id)}
                     >
                       <bdi lang={id === 'auto' ? 'en' : id}>
@@ -277,6 +284,11 @@ export function LanguagePicker({
                         <small>{t('Detect as I speak')}</small>
                       ) : (
                         en !== native && <small>{en}</small>
+                      )}
+                      {counter && mode === 'Speech' && (
+                        <small className="reply-format" data-reply={canListen ? 'audio' : 'text'}>
+                          {canListen ? <><Icon name="audio" size={15} /> {t('Listen')}</> : 'Text only'}
+                        </small>
                       )}
                       {checked && (
                         <span>
