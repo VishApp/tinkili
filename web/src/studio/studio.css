@@ -279,3 +279,5 @@ footer button + .danger { background:#b0243d; color:white }
 .learning-grid.examples { grid-template-columns:repeat(3,1fr) }
 .learning-grid dd { font-size:20px; font-weight:660; line-height:1.18 }
 .learning-grid div { display:flex; flex-direction:column; justify-content:space-between }
+
+.request-pagination { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap }
