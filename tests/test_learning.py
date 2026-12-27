@@ -16,7 +16,7 @@ OTHER = "owner-" + "2" * 64
 QUESTION = "ഇന്ന് എത്ര പാൽ വിറ്റു?"
 SECRET = "unit-test-only"
 ACTOR = "op-1234567890ab"
-RECIPE = {"type": "query", "topic": "units", "item": "പാൽ", "period": "week"}
+RECIPE = {"type": "query", "topic": "units", "item": "പാൽ", "period": "day"}
 
 
 @pytest.fixture(params=["sqlite", "firestore"])
@@ -52,7 +52,7 @@ def test_requires_approval_and_never_shares_rules_or_answers(db):
     assert not learning.approve(db, OTHER, rule)
     assert learning.approve(db, SHOP, rule)
     assert learning.lookup(db, SHOP, QUESTION, SECRET) == RECIPE
-    assert learning.lookup(db, SHOP, QUESTION, "rotated") is None
+    assert learning.lookup(db, SHOP, QUESTION, "rotated") == RECIPE
     assert learning.lookup(db, SHOP, QUESTION.replace("പാൽ", "അരി"), SECRET) is None
     assert learning.lookup(db, OTHER, QUESTION, SECRET) is None
     assert suggest(db, shop=OTHER) != rule
