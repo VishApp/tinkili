@@ -110,7 +110,7 @@ def test_per_shop_telemetry_does_not_store_content(counter, admin):
     assert rows[2]["intent"] == "units" and rows[2]["context"] == "sales"
     assert rows[3]["intent"] == "revenue" and rows[3]["source"] == "ledger"
     assert not any(word in json.dumps(rows) for word in ("milk", "widgets", "Asha", "₹", "token"))
-    assert [r.get("check") for r in rows] == [None, "item_sales.sold_query", None, None]
+    assert [(r.get("check") or "").split(":")[0] for r in rows] == ["", "item_sales.sold_query", "", ""]
     assert not admin.get(EVENTS, params={"shop": "demo-" + "e" * 64}).json()["events"]
 
 
@@ -216,5 +216,6 @@ def test_a_clarification_names_the_check_that_raised_it_without_the_request(coun
     rows = {row["id"]: row for row in admin.get(EVENTS, params={"shop": sid}).json()["events"]}
     checks = [(kind, rows[event]["outcome"], rows[event].get("check")) for kind, event in asked]
     assert [c[:2] for c in checks] == [("clarify", "clarify")] * 2 + [("answer", "answer")]
-    assert all(re.fullmatch(r"[a-z_]+\.[a-z_0-9]+", c[2]) for c in checks[:2]) and checks[2][2] is None
+    assert all(re.fullmatch(r"[a-z_]+\.[a-z_0-9]+:\d+", c[2]) for c in checks[:2]) and checks[2][2] is None
+    assert checks[0][2] != checks[1][2]
     assert not any(word in json.dumps(list(rows.values())) for word in ("milk", "widgets", "mystery"))
