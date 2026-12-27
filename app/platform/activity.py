@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from starlette.background import BackgroundTask
 
-from app.platform import store, usage
+from app.platform import checks, store, usage
 
 COLLECTION = "tinkili_activity"
 RETENTION = timedelta(days=30)
@@ -117,6 +117,8 @@ async def monitor(request, call_next):
         calls=0, estimatedPaise=0,
     )
     token = ACTIVE.set(event)
+    asked = {}
+    site = checks.SITE.set(asked)
     receipts = []
     batch = usage.RECEIPTS.set(receipts)
     try:
@@ -130,7 +132,10 @@ async def monitor(request, call_next):
         raise
     finally:
         ACTIVE.reset(token)
+        checks.SITE.reset(site)
         usage.RECEIPTS.reset(batch)
+    if event["outcome"] == "clarify" and "check" in asked:
+        event["check"] = asked["check"]
     if _endpoint(request, event) or receipts:
         finish(event, response.status_code, start)
         response.headers["X-Tinkili-Event"] = event["id"]
