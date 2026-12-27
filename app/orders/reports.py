@@ -2,17 +2,19 @@
 
 from collections import Counter
 
-from app.reports.periods import SPANS
+from app.reports.windows import LABELS, bounds
 from app.shop.domain import check, day_after
 
 from .metrics import EVENTS, counts_for, history_incomplete
 from .questions import GUIDE, QUEUE
 
 _LABELS = {
-    "day": ("Today", "ഇന്ന്", "आज"),
-    "yesterday": ("Yesterday", "ഇന്നലെ", "कल"),
-    "week": ("Last 7 days", "കഴിഞ്ഞ 7 ദിവസം", "पिछले 7 दिन"),
-    "month": ("Last 30 days", "കഴിഞ്ഞ 30 ദിവസം", "पिछले 30 दिन"),
+    **LABELS,
+    "empty": (
+        "No completed pickups in this period.",
+        "ഈ കാലയളവിൽ പിക്കപ്പുകൾ പൂർത്തിയായിട്ടില്ല.",
+        "इस अवधि में कोई पिकअप पूरा नहीं हुआ।",
+    ),
     "order_placed": ("Orders received", "ലഭിച്ച ഓർഡറുകൾ", "मिले ऑर्डर"),
     "order_packed": ("Orders packed", "പാക്ക് ചെയ്ത ഓർഡറുകൾ", "पैक किए गए ऑर्डर"),
     "order_collected": ("Picked up", "കൈമാറിയ ഓർഡറുകൾ", "ग्राहक ले गए"),
@@ -53,8 +55,8 @@ def render(shop, spec, day, lang):
         counts["order_queue"] = sum(counts[k] for k in keys)
         missing = set()
     else:
-        end = day_after(day, -1) if period == "yesterday" else day
-        counts = counts_for(shop, day_after(end, 1 - SPANS[period]), end, day)
+        end, span = bounds(day, period)
+        counts = counts_for(shop, day_after(end, 1 - span), end, day)
         keys = tuple(EVENTS)
         missing = set(EVENTS) if history_incomplete(shop) else set()
         if counts["undated"]:
@@ -69,6 +71,8 @@ def render(shop, spec, day, lang):
         lines = [label("delivery")] if topic == "order_delivery" else []
         if missing:
             lines.append(label("partial"))
+        elif focus == "order_collected" and counts[focus] == 0:
+            lines.append(label("empty"))
         return (title if focus in missing else f"{title} · {counts[focus]}"), lines
 
     index = {"ml": 1, "hi": 2, "hinglish": 2}.get(lang.split("-")[0], 0)
