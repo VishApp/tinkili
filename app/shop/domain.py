@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import lru_cache
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -61,6 +61,23 @@ def count(x, zero=False):
     return x
 
 
+def quantity(x, unit, zero=False):
+    if type(x) is int:
+        return count(x, zero)
+    check(type(x) is float and 0 <= x <= 1_000_000 and (zero or x > 0),
+          "Enter a valid quantity.")
+    if x.is_integer():
+        return int(x)
+    check(norm(unit) in {"kg", "kilogram", "g", "gram", "litre", "liter", "l", "ml"},
+          "Enter a valid number of whole units.")
+    check(round(x, 3) == x, "Use at most three decimal places for this quantity.")
+    return x
+
+
+def line_value(paise, qty):
+    return int((Decimal(paise) * Decimal(str(qty))).to_integral_value(rounding=ROUND_HALF_UP))
+
+
 def rupees(n):
     return n // 100 if n % 100 == 0 else n / 100
 
@@ -85,15 +102,15 @@ def day_value(value, today):
 
 
 def total(p):
-    return sum(b["qty"] for b in p["batches"])
+    return round(sum(b["qty"] for b in p["batches"]), 3)
 
 
 def sellable(p, day):
-    return sum(b["qty"] for b in p["batches"] if not b["expiry"] or b["expiry"] >= day)
+    return round(sum(b["qty"] for b in p["batches"] if not b["expiry"] or b["expiry"] >= day), 3)
 
 
 def available(p, day):
-    return max(0, sellable(p, day) - p.get("reserved", 0))
+    return max(0, round(sellable(p, day) - p.get("reserved", 0), 3))
 
 
 def keys_for(p):
@@ -200,6 +217,10 @@ def start(demo, day, store_key="lakshmi"):
     for i in range(1, 31):
         d = daily()
         d["units"] = {"milk": 12, "bread": 5, "rice": 2, "eggs": 6, "biscuits": 3}
+        # A weekly cycle keeps the sample totals stable but gives the backtest real variation.
+        for j, key in enumerate(d["units"]):
+            cycle = (0, 0, 0, 1, -1, 1, -1) if j % 2 else (0, 0, 0, -1, 1, 0, 0)
+            d["units"][key] += cycle[i % 7]
         for k, n in d["units"].items():
             p = s["products"][k]
             d["revenue"] += p["price"] * n
@@ -211,6 +232,24 @@ def start(demo, day, store_key="lakshmi"):
         "dates": {day_after(day, -i): 1 for i in range(1, 6)},
     }
     return s
+
+
+def discard_expired(p, n, today):
+    """Remove up to n units from expired batches, oldest first. Returns cost, unknown, used."""
+    cost, unknown, used = Decimal(0), 0, []
+    for b in sorted(p["batches"], key=lambda b: b["expiry"] or "9999-12-31"):
+        if not n or not b["expiry"] or b["expiry"] >= today:
+            continue
+        k = min(n, b["qty"])
+        n = round(n - k, 3)
+        b["qty"] = round(b["qty"] - k, 3)
+        if b["cost"] is None:
+            unknown = round(unknown + k, 3)
+        else:
+            cost += Decimal(str(k)) * b["cost"]
+        used.append((k, b["expiry"]))
+    p["batches"] = [b for b in p["batches"] if b["qty"]]
+    return line_value(cost, 1), unknown, used
 
 
 def take(p, n, today):
@@ -225,18 +264,18 @@ def take(p, n, today):
         if b["expiry"] and b["expiry"] < today:
             continue
         k = min(n, b["qty"])
-        n -= k
-        b["qty"] -= k
+        n = round(n - k, 3)
+        b["qty"] = round(b["qty"] - k, 3)
         if b["cost"] is None:
-            unknown += k
+            unknown = round(unknown + k, 3)
         else:
-            cost += k * b["cost"]
+            cost += Decimal(str(k)) * b["cost"]
         if k and b["expiry"]:
             used.append(f"{k} exp. {b['expiry']}")
     p["batches"] = [b for b in p["batches"] if b["qty"]]
     if not sellable(p, today):
         p["outOn"] = today
-    return cost, unknown, used
+    return line_value(cost, 1), unknown, used
 
 
 def out_on(p):
@@ -258,14 +297,14 @@ def _history_dates(today):
     return tuple(day_after(today, -i) for i in range(30, 0, -1))
 
 
-def estimate(s, p, today, span):
+def estimate(s, p, today, span, *, lead=0):
     series = [
         s["days"][dt]["units"].get(p["id"], 0)
         if dt in s["days"] and observed(p, dt)
         else None
         for dt in _history_dates(today)
     ]
-    return fit(series, span)
+    return fit(series, span, lead=lead)
 
 
 def forecast(s, p, today, span):
@@ -285,7 +324,9 @@ def horizon(s, p, today):
 
 
 def report(s, day, period):
-    days = {"day": 1, "week": 7, "month": 30}[period]
+    from app.reports.windows import bounds
+
+    day, days = bounds(day, period)
     begin = day_after(day, 1 - days)
     ds = [d for k, d in s["days"].items() if begin <= k <= day]
     result = {
@@ -428,7 +469,7 @@ def view(s, day):
             )
             if n <= 2:
                 value = (
-                    rs(sum((b["cost"] or 0) * b["qty"] for b in p["batches"])) + " at cost."
+                    rs(sum(line_value(b["cost"] or 0, b["qty"]) for b in p["batches"])) + " at cost."
                     if all(b["cost"] is not None for b in p["batches"])
                     else "Cost unknown."
                 )
