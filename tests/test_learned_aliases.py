@@ -237,14 +237,20 @@ def test_a_delivery_with_an_unsaid_count_asks_for_it_and_takes_the_answer(api, m
         data["extracted"] = True
         if data["utterance"] == "Add some oil 500 ml":
             return dict(type="receive", item="Coconut oil 500ml", qty=1, unit="bottle")
+        if data["utterance"] == "Add a little oil 500 ml":
+            return dict(type="product", item="Coconut oil 500ml", qty=1)
         return dict(type="query", topic="stock", item="Coconut oil 500ml")
 
     monkeypatch.setattr(planner, "extract", extract)
-    for answer, qty in (("4", 4), ("6 bottles", 6)):
-        first = api.post("/api/plan", json={"text": "Add some oil 500 ml", "revision": 0}).json()
+    for said, answer, qty in (
+        ("Add some oil 500 ml", "4", 4),
+        ("Add some oil 500 ml", "6 bottles", 6),
+        ("Add a little oil 500 ml", "3", 3),
+    ):
+        first = api.post("/api/plan", json={"text": said, "revision": 0}).json()
         assert first["kind"] == "guide" and "token" not in first
         assert first["lines"] == ["How many units of Coconut oil 500ml arrived?"]
         reply = api.post("/api/plan", json={"text": answer, "revision": 0, "receipt": first["receipt"]})
         review = reply.raise_for_status().json()
         assert review["kind"] == "review" and review["action"] == dict(type="receive", item="oil", qty=qty)
-    assert proposals == ["Add some oil 500 ml"] * 2
+    assert proposals == ["Add some oil 500 ml"] * 2 + ["Add a little oil 500 ml"]
