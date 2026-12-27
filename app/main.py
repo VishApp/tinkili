@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import time
+import traceback
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import datetime
@@ -37,7 +38,7 @@ from app.assistant.schemas import Plan
 from app.orders import api as order_api
 from app.orders import basket
 from app.orders import lifecycle as orders
-from app.platform import activity, auth, invites, store
+from app.platform import activity, auth, checks, invites, store
 from app.reports import balances, stock_language
 from app.shop import photos
 from app.shop.demo_catalogue import hydrate_demo_labels
@@ -592,6 +593,10 @@ def plan(b: Plan, user: Merchant):
         )
         return translate_plan(choice, b.lang, user)
     except (RuleError, ValueError, language._Unclear) as exc:
+        frames = [f for f, _ in traceback.walk_tb(exc.__traceback__)
+                  if f.f_globals["__name__"].startswith("app.")]
+        if frames and frames[-1].f_code is not plan.__code__:
+            checks.record(checks.site(frames[-1]))
         question = dict(kind="clarify", title="Check the details", lines=[str(exc)])
         if isinstance(exc, sarvam.Unresolved):
             question["unresolved"] = True
