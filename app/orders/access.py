@@ -13,25 +13,30 @@ from .lifecycle import OrderError, expire
 from .metrics import history_incomplete
 
 
-def _demo(user: Annotated[auth.Principal, Depends(auth.identify)]):
-    if (
-        not user.demo
-        or user.role not in {"judge", "shopper"}
-        or not user.shop_id.startswith("demo-")
-    ):
+def _pickup(user: Annotated[auth.Principal, Depends(auth.identify)]):
+    if not auth.pickup_merchant(user) and user.role != "shopper":
         raise HTTPException(403, "Pickup orders are unavailable for this shop.")
     return user
 
 
-User = Annotated[auth.Principal, Depends(_demo)]
+User = Annotated[auth.Principal, Depends(_pickup)]
 
 
-def transact(request, user, operation):
+def _buyer(user: User):
+    if user.role == "owner":
+        raise HTTPException(403, "Open your customer link in a separate browser.")
+    return user
+
+
+Buyer = Annotated[auth.Principal, Depends(_buyer)]
+
+
+def transact(request, user, operation, *, related=None):
     def apply(s):
         invites.authorize(s, user)
         now = request.app.state.clock()
         if s is None:
-            s = start(True, now.date().isoformat(), user.store_key)
+            s = start(user.demo, now.date().isoformat(), user.store_key)
         elif user.demo:
             hydrate_demo_labels(s)
         s.setdefault("orders", {})
@@ -44,7 +49,7 @@ def transact(request, user, operation):
         return s, operation(s, now)
 
     try:
-        result = request.app.state.db.transact(user.shop_id, apply)
+        result = request.app.state.db.transact(user.shop_id, apply, related=related)
     except OrderError as exc:
         raise HTTPException(exc.status, str(exc)) from None
     except RuleError as exc:
