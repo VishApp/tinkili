@@ -1,4 +1,5 @@
 const paths = {
+  home: <path d="M3 10 12 2.8 21 10v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z" />,
   search: (
     <>
       <circle cx="10.5" cy="10.5" r="7.2" />
