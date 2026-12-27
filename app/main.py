@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.assistant import (
+    aliases,
     language,
     learning,
     patterns,
@@ -45,6 +46,7 @@ from app.shop.locations import store_name
 from app.shop.transactions import bill_question, combine, execute
 
 DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
+UNSTATED_METHOD = "Payment method not stated · recorded as cash. Say UPI to change it."
 User = Annotated[auth.Principal, Depends(auth.identify)]
 
 
@@ -73,6 +75,11 @@ async def lifespan(app):
             raise RuntimeError("A Sarvam secret is required in cloud mode.")
         if not (DIST / "index.html").is_file():
             raise RuntimeError("Build the counter app first.")
+        if semantics.enabled(api_key()):
+            from app.assistant import encoder
+
+            if all((encoder.ROOT / Path(name).name).is_file() for name in encoder.FILES):
+                encoder.embed("")
     app.state.db = store.make_store()
     yield
 
@@ -194,7 +201,7 @@ def read(user, day):
             s = start(user.demo, day, user.store_key)
         if user.demo:
             hydrate_demo_labels(s)
-            orders.expire(s, now())
+        orders.expire(s, now())
         return s, s
 
     return app.state.db.transact(user.shop_id, get)
@@ -247,7 +254,7 @@ def _translate_plan(p, lang, user):
             return {**p, "title": parts[0], "lines": parts[1:], "original": original}
     except (ValueError, HTTPException):
         pass
-    return p
+    return {**p, "translationFallback": True}
 
 
 @app.get("/api/health")
@@ -258,7 +265,7 @@ def health():
 
 @app.get("/api/config")
 def settings():
-    return auth.config()
+    return {**auth.config(), "spokenLanguages": sorted(sarvam.DIRECT)}
 
 
 @app.get("/api/shop")
@@ -335,6 +342,54 @@ def remember(payload: Remember, user: Merchant):
     return {"saved": True}
 
 
+@app.get("/api/remember")
+def saved_reports(user: Merchant):
+    app.state.db.check_active(user.shop_id)
+    return learning.merchant_rules(app.state.db, user.shop_id)
+
+
+@app.post("/api/forget")
+def forget_report(payload: Remember, user: Merchant):
+    app.state.db.check_active(user.shop_id)
+    return learning.forget(app.state.db, user.shop_id, payload.id)
+
+
+class LearnedName(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    phrase: str = Field(min_length=1, max_length=80)
+
+
+@app.get("/api/learned-names")
+def learned_names(user: Merchant):
+    app.state.db.check_active(user.shop_id)
+    return app.state.db.transact(user.shop_id, lambda s: (s, aliases.listing(s or {})))
+
+
+@app.post("/api/learned-names/forget")
+def forget_learned_name(payload: LearnedName, user: Merchant):
+    app.state.db.check_active(user.shop_id)
+
+    def drop(s):
+        if s is None:
+            stale()
+        try:
+            aliases.revoke(s, payload.phrase)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from None
+        # Reviews prepared with the old meaning must be prepared again.
+        s["pending"] = {}
+        s["revision"] += 1
+        return s, {"forgotten": True, "revision": s["revision"], "names": aliases.listing(s)}
+
+    return app.state.db.transact(user.shop_id, drop)
+
+
+def _named(picks, action):
+    """Picks whose product the action still contains; only those may be learned."""
+    used = json.dumps(action, ensure_ascii=False)
+    return [pick for pick in picks or () if json.dumps(pick["item"]) in used] or None
+
+
 def current_receipt(s, user, b, day):
     if not b.receipt:
         return None
@@ -347,7 +402,9 @@ def current_receipt(s, user, b, day):
     return {**row["action"], "full": True} if row.get("full") else row["action"]
 
 
-def issue_plan(user, b, day, action, response, *, full=False, candidate=None, sample=None):
+def issue_plan(
+    user, b, day, action, response, *, full=False, candidate=None, sample=None, alias=None
+):
     receipt = secrets.token_urlsafe(24) if action and action["type"] == "receive" else None
 
     def stage(state):
@@ -363,6 +420,8 @@ def issue_plan(user, b, day, action, response, *, full=False, candidate=None, sa
             row["learning"] = sample
         if candidate:
             row["phrase"] = candidate
+        if alias:
+            row["alias"] = alias
         if receipt:
             row["receipt"] = receipt
             row["full"] = full
@@ -380,12 +439,15 @@ def issue_plan(user, b, day, action, response, *, full=False, candidate=None, sa
 def plan(b: Plan, user: Merchant):
     if (b.text is None) == (b.action is None) or (
         b.action is not None and (b.draft is not None or b.guide is not None or b.receipt)
-    ) or (b.receipt and (b.guide is not None or b.reconsider)):
+    ) or (b.receipt and (b.guide is not None or b.reconsider)) or (
+        b.pick and (b.text is None or b.receipt or b.guide is not None)
+    ):
         raise HTTPException(422, "Send one command at a time.")
     day = now().date().isoformat()
     s = read(user, day)
     route = None
     guided = None
+    picked = None
     full = False
     changed = s["revision"] != b.revision
     if changed and (b.text is None or b.revision > s["revision"]):
@@ -402,14 +464,27 @@ def plan(b: Plan, user: Merchant):
             public = view(s, day)
             normalized = routing.normalize(b.text)
             previous = current_receipt(s, user, b, day)
-            interpreter = routing.CounterInterpreter(
-                b, public["products"], s, user, key, charging(user)
-            )
+            if previous is not None:
+                picked = list(s["pending"][user.uid].get("alias") or ())
+            products = aliases.extend(public["products"], s)
+            if b.pick:
+                picked = aliases.redeem(user, b.text, b.pick.ticket, b.pick.item, key)
+                chosen = {}
+                for pick in picked:
+                    chosen.setdefault(pick["item"], []).append(pick["phrase"])
+                products = [
+                    {**p, "aliases": [*p.get("aliases", ()), *chosen[p["id"]]]}
+                    if p["id"] in chosen
+                    else p
+                    for p in products
+                ]
+            interpreter = routing.CounterInterpreter(b, products, s, user, key, charging(user))
             if semantics.enabled(key):
                 command = turn.interpret(interpreter, s, day, previous, app.state.db)
+                if command.get("type") == "query":
+                    from app.reports.grounding import ground
+                    command = ground(command, b.text, s, b.context)
                 if command.get("kind") == "navigate":
-                    if not user.demo:
-                        raise ValueError("Order management is unavailable for this account.")
                     return dict(kind="answer", destination="orders", title="Orders", lines=[])
                 if command.get("kind"):
                     return translate_plan(command, b.lang, user, b.replyLang)
@@ -463,7 +538,9 @@ def plan(b: Plan, user: Merchant):
                         return receipt_text.guide(prompt, action, s["products"][action["item"]], lang)
 
                     guide = translate_plan(delivery_in(b.lang), b.lang, user, b.replyLang, delivery_in)
-                    return issue_plan(user, b, day, action, guide, full=full)
+                    return issue_plan(
+                        user, b, day, action, guide, full=full, alias=_named(picked, action)
+                    )
             adding = bool(re.match(r"^(?:(?:please|pls|kindly) )?add[ :]", b.text.strip(), re.I))
             if question := bill_question(s, action, b.draft, explicit_add=adding):
                 return translate_plan(question, b.lang, user, b.replyLang)
@@ -489,11 +566,31 @@ def plan(b: Plan, user: Merchant):
                 if isinstance(a.get("message"), str)
                 else "Please check your entry."
             )
-        if a["type"] == "sale":
+        unstated = (
+            a["type"] in ("sale", "payment") and "method" not in a and a.get("paid") != 0
+        )
+        if a["type"] in ("sale", "payment"):
             a.setdefault("method", "cash")
         title, lines = execute(deepcopy(s), a, day, user.demo)
         if a["type"] == "product" and a.get("photo"):
             photos.validate(app.state.db, user.shop_id, a["photo"])
+    except aliases.ProductChoice as exc:
+        options = [
+            dict(id=sku, name=s["products"][sku]["name"], unit=s["products"][sku]["unit"])
+            for sku in exc.options
+            if sku in s["products"]
+        ]
+        choice = dict(
+            kind="choose",
+            title="Which product?",
+            lines=[str(exc)],
+            options=options,
+            ticket=aliases.offer(
+                user, b.text, exc.phrase, [o["id"] for o in options], key, earlier=picked or ()
+            ),
+            phrase=exc.phrase,
+        )
+        return translate_plan(choice, b.lang, user)
     except (RuleError, ValueError, language._Unclear) as exc:
         return translate_plan(
             dict(kind="clarify", title="Check the details", lines=[str(exc)]),
@@ -501,6 +598,8 @@ def plan(b: Plan, user: Merchant):
             user,
         )
     token = secrets.token_urlsafe(24)
+    if unstated:
+        lines = [*lines, UNSTATED_METHOD]
     review = dict(kind="review", title=title, lines=lines, token=token, action=a)
     if guided:
         review["guided"] = True
@@ -512,6 +611,8 @@ def plan(b: Plan, user: Merchant):
     elif a["type"] == "payment":
         activity.result("review")
         review = balances.payment_review(review, s, sarvam.language_code(b.lang).split("-")[0])
+        if unstated and UNSTATED_METHOD not in review["lines"]:
+            review["lines"] = [*review["lines"], UNSTATED_METHOD]
     elif a["type"] == "receive":
         def receipt_in(lang):
             return receipt_text.review(review, lang)
@@ -526,7 +627,10 @@ def plan(b: Plan, user: Merchant):
         activity.route(interpreter.route)
         candidate = interpreter.candidate
     sample = getattr(interpreter, "sample", None) if b.text else None
-    return issue_plan(user, b, day, a, review, full=full, candidate=candidate, sample=sample)
+    alias = _named(picked, a) if b.text and a["type"] != "query" else None
+    return issue_plan(
+        user, b, day, a, review, full=full, candidate=candidate, sample=sample, alias=alias
+    )
 
 
 @app.post("/api/discard")
@@ -549,8 +653,7 @@ def confirm(b: Confirm, user: Merchant):
         day = current.date().isoformat()
         if s is None:
             stale()
-        if user.demo:
-            orders.expire(s, current)
+        orders.expire(s, current)
         if b.token in s["applied"]:
             return s, present(s, user, day)
         row = s["pending"].get(user.uid)
@@ -567,11 +670,18 @@ def confirm(b: Confirm, user: Merchant):
             title, lines = execute(s, row["action"], day, user.demo)
         except RuleError:
             stale()
-        if sample := row.get("learning"):
-            retrieval.train(s, sample, time.time())
-        if phrase := row.get("phrase"):
-            patterns.save(s, phrase, row["action"]["type"], time.time())
-            s["undo"]["phrases"] = {phrase: None}
+        if isinstance(s["undo"], dict):
+            if sample := row.get("learning"):
+                retrieval.train(s, sample, time.time())
+            if phrase := row.get("phrase"):
+                before = deepcopy(s.get("phrases", {}).get(phrase))
+                patterns.save(s, phrase, row["action"]["type"], time.time())
+                s["undo"]["phrases"] = {phrase: before}
+            learned = {}
+            for alias in row.get("alias") or ():
+                learned |= aliases.record(s, alias["phrase"], alias["item"], user, b.token) or {}
+            if learned:
+                s["undo"][aliases.TABLE] = learned
         s["history"].append(
             dict(
                 time=current.isoformat(timespec="seconds"),
