@@ -1,6 +1,8 @@
 """Validated HTTP inputs for baskets, orders and payment verification."""
 
-from pydantic import BaseModel, ConfigDict, Field
+import unicodedata
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class Strict(BaseModel):
@@ -24,6 +26,16 @@ class Mutation(Strict):
 
 class Create(Basket, Mutation):
     wording: str | None = Field(None, max_length=180)
+    pickupName: str | None = Field(None, min_length=1, max_length=60)
+
+    @field_validator("pickupName")
+    @classmethod
+    def pickup_name(cls, value):
+        if value is None:
+            return None
+        if not value.strip() or any(unicodedata.category(c) in {"Cc", "Cs"} for c in value):
+            raise ValueError("Enter a pickup name.")
+        return " ".join(value.split())
 
 
 class Step(Mutation):
