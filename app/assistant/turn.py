@@ -8,15 +8,17 @@ from decimal import Decimal
 from app.shop.domain import count
 
 from . import (
+    aliases,
+    evidence,
     language,
     learning,
     patterns,
     planner,
     product_guide,
-    questions,
     receiving,
     retrieval,
     sarvam,
+    variants,
 )
 from .words import remove_label
 
@@ -177,15 +179,27 @@ def _receive(raw, cat, text, day, previous):
         stated[0] -= 1
     if stated != actual or action.get("full") and not re.search(r"\bfull(?:y)?\b", wording):
         raise ValueError(_BAD)
+    evidence.check_money_roles(spoken, action)
     if "supplier" in action:
         action["supplier"] = cat.account(action["supplier"], "supplier")
         if previous and previous.get("supplier") and previous["supplier"] != action["supplier"]:
             raise ValueError("Cancel this delivery before switching suppliers.")
-    unit = _unit(action.pop("unit", p["unit"]))
+    spoken_unit = action.pop("unit", p["unit"])
+    unit = _unit(spoken_unit)
+    if (
+        action.get("perPack")
+        and unit != _unit(p["unit"])
+        and not (
+            remove_label(spoken, spoken_unit.casefold())[1]
+            or any(_unit(w) == unit for w in spoken.split())
+            or remove_label(spoken, spoken_unit.casefold() + "s")[1]
+        )
+    ):
+        raise ValueError("Check the package unit and quantity.")
     stated_units = {
         _unit(x)
         for x in re.sub(r"(?<=\d)(?=[a-z])", " ", spoken).split()
-        if x in product_guide._UNIT and x != "can"
+        if x in product_guide._UNIT and x != "can" and not (x == "each" and action.get("perPack"))
     }
     if len(stated_units) > 1:
         raise ValueError("Check the units and package size.")
@@ -234,7 +248,7 @@ def _payload(b, shop, selected, previous, hint):
     return dict(
         utterance=b.text,
         catalogue=selected,
-        history=context,
+        history=context[::-1],
         learnedHint=hint,
         pendingDelivery=pending,
         newProduct=b.guide.model_dump(exclude_none=True) if b.guide else None,
@@ -250,6 +264,19 @@ def _sale_terms(raw, text, cat):
             raw.pop("due")
         else:
             raise ValueError("Check the due date before saving this bill.")
+    methods = {language._BILL_WORDS.get(w, w) for w in re.findall(r"[^\s.,।]+", wording)} & {
+        "cash",
+        "upi",
+    }
+    if len(methods) > 1:
+        names = ", ".join(line["item"] for line in raw.get("items", []) if cat.item(line["item"]))
+        raise ValueError(
+            f"{names} · A bill can have one payment method plus credit. Check the payment split."
+        )
+    if methods and "method" not in raw:
+        raw["method"] = next(iter(methods))
+    if methods and raw.get("method") not in methods:
+        raise ValueError("Check the payment method before applying credit.")
     if not ("paid" in raw or raw.get("method") == "credit" or raw.get("customer")):
         return
     matches = {
@@ -261,24 +288,28 @@ def _sale_terms(raw, text, cat):
     }
     if len(matches) > 1:
         raise ValueError("Choose one customer before applying credit.")
+    if not matches and raw.get("method") != "credit" and not {"paid", "due"}.intersection(raw):
+        raw.pop("customer", None)
+        return
+    if not matches and (raw.get("customer") or "paid" in raw or raw.get("method") == "credit"):
+        products = ", ".join(row["item"] for row in raw.get("items", []))
+        raise ValueError(
+            f"{products} · Choose or add the customer in Credit before putting this on their account."
+        )
     if matches:
         account, alias = next(iter(matches.items()))
         if raw.get("customer") and cat.account(raw["customer"], "customer") != account:
             raise ValueError("Check which customer owes this balance.")
         raw["customer"] = alias
-    methods = {language._BILL_WORDS.get(w, w) for w in re.findall(r"[^\s.,।]+", wording)} & {
-        "cash",
-        "upi",
-    }
-    if methods and methods != {raw.get("method", "cash")}:
-        raise ValueError("Check the payment method before applying credit.")
 
 
 def interpret(interpreter, shop, day, previous, db):
     i = interpreter
     b = i.turn
     cat = language.Catalog(i.products, list(i.accounts))
-    text = b.text.strip()
+    text = evidence.corrected(b.text.strip(), cat)
+    variants.extend(cat, language.normalize(text))
+    text = evidence.expand_measures(text, cat)
     if b.guide is not None:
         state = b.guide.model_dump(exclude_none=True)
         field = next((k for k in product_guide._REQUIRED if k not in state), None)
@@ -334,15 +365,77 @@ def interpret(interpreter, shop, day, previous, db):
         ):
             i.route = "local"
             return _pack_count(previous, int(number[0]))
-    if b.context and b.context.kind == "credit":
-        from app.reports import balances
+    if not (b.guide or b.reconsider or previous):
+        from app.reports import balances, grounding
 
         if follow := balances.follow_up(text, b.context, shop, b.lang):
             i.route = "local"
             return follow
+        if b.context and not b.draft and (follow := grounding.follow_up(text, b.context, shop)):
+            i.route = "local"
+            return follow
+    direction_declined = False
+    if not (
+        previous or b.draft or b.guide or b.reconsider or evidence.NEGATION.search(text.casefold())
+    ):
+        # Reconcile explicit ledger transfers only when both identity and direction are proven.
+        wording = language.normalize(text)
+        numbers = sarvam.numbers(wording)
+        parties = [
+            entry
+            for entry in cat.accounts
+            if any(
+                remove_label(wording, language.normalize(name))[1]
+                for name in [entry["name"], *entry.get("aliases", [])]
+            )
+        ]
+        if (
+            len(numbers) == 1
+            and len(parties) == 1
+            and not any(remove_label(wording, name)[1] for name in cat.names)
+            and not re.search(r"(?:^|[\s₹])[-−]\s*\d", wording)
+        ):
+            party = parties[0]
+            role = party["kind"]
+            i.route = "model"
+            move = planner.ledger_move(text, role, i.key, i.charge, b.inputLang or b.lang)
+            direction_declined = move["direction"] == "other"
+            if not direction_declined:
+                if (
+                    move["direction"]
+                    != {"customer": "received_from_customer", "supplier": "paid_to_supplier"}[role]
+                ):
+                    raise ValueError(
+                        "Who paid whom? Check the customer or supplier before continuing."
+                    )
+                method = move["method"]
+                spoken_methods = set(re.findall(r"\b(?:upi|cash)\b", wording))
+                if len(spoken_methods) > 1 or (
+                    spoken_methods and method != "unspecified" and method not in spoken_methods
+                ):
+                    raise ValueError("Check the payment method.")
+                if method == "unspecified":
+                    method = next(iter(spoken_methods), None)
+                payment = {
+                    "type": "payment",
+                    role: party["id"],
+                    "amount": language.parse_amount(numbers[0]),
+                }
+                if method:
+                    payment["method"] = method
+                return payment
     owner = retrieval.scope(i.user, i.key)
     binding = None
-    if not (previous or b.guide or b.reconsider or b.draft or b.context or b.history):
+    if not (
+        previous
+        or b.guide
+        or b.reconsider
+        or b.draft
+        or b.context
+        or b.history
+        or evidence.NEGATION.search(text.casefold())
+        or text != b.text.strip()
+    ):
         if recipe := learning.lookup(db, i.user.shop_id, text, i.key):
             i.route = "remembered"
             return recipe
@@ -353,30 +446,59 @@ def interpret(interpreter, shop, day, previous, db):
     vector, selected, hint = retrieval.retrieve(text, i.products, shop, owner)
     i.route = "model"
     data = _payload(b, shop, selected, previous, hint)
-    try:
-        raw = planner.extract(data, i.key, i.charge)
-        if raw["type"] in ("sale", "change", "credit_request", "payment") and not sarvam.numbers(
-            language.normalize(text)
+    data["utterance"] = text
+    data["namedCustomer"] = any(
+        a["kind"] == "customer"
+        and any(
+            remove_label(language.normalize(text), language.normalize(alias))[1]
+            for alias in (a["name"], *a.get("aliases", ()))
+        )
+        for a in cat.accounts
+    )
+    if binding and not any(
+        remove_label(language.normalize(text), language.normalize(a["name"]))[1]
+        for a in cat.accounts
+    ):
+        data["binding"] = {"item": binding.name, "qty": binding.qty}
+    if not previous and not b.draft and not b.guide:
+        normalized = language.normalize(text)
+        mentions = {
+            sku
+            for label, ids in cat.names.items()
+            if label in normalized and remove_label(normalized, label)[1]
+            for sku in ids
+        }
+        if mentions and all(
+            len(ids) == 1
+            for label, ids in cat.names.items()
+            if label in normalized and remove_label(normalized, label)[1]
         ):
-            raise planner.InvalidPlan
-        if raw["type"] == "query":
-            for role in ("customer", "supplier"):
-                if role not in raw:
-                    continue
-                if not any(
-                    a["kind"] == role
-                    and raw[role].casefold()
-                    in {v.casefold() for v in [a["name"], *a.get("aliases", [])]}
-                    for a in cat.accounts
-                ):
-                    raise planner.InvalidPlan
-            if raw.get("item") and raw.get("topic") not in questions.PRODUCT:
-                if raw.get("topic") not in ("items_sold", "revenue"):
-                    raise planner.InvalidPlan
-        if raw["type"] == "clarify":
-            raise planner.InvalidPlan
-    except planner.InvalidPlan:
-        raw = planner.report_only(data, i.key, i.charge)
+            rest, actual = evidence.without_products(normalized, cat, mentions)
+            values = sarvam.numbers(_SHELF.sub(" ", rest))
+            data["mentioned"] = [p["name"] for p in selected if p["id"] in actual]
+            if len(actual) == 1 and len(values) == 1:
+                sku = next(iter(actual))
+                data["singleLine"] = {
+                    "item": shop["products"][sku]["name"],
+                    "qty": language.parse_amount(values[0]),
+                }
+    simple = None
+    if not (previous or b.draft or b.guide or b.history or b.context or b.reconsider):
+        simple = evidence.counter_line(text, cat)
+    if simple:
+        raw = simple
+        i.route = "local"
+    else:
+
+        def expand(paraphrase):
+            if len(selected) < len(i.products) and not data.get("mentioned") and paraphrase.strip():
+                retrieval_candidates = retrieval.shortlist(paraphrase, i.products, owner=owner)
+                ids = {p["id"] for p in selected}
+                selected.extend([p for p in retrieval_candidates if p["id"] not in ids][:8])
+
+        raw = planner.extract(data, i.key, i.charge, expand)
+    if raw.get("type") == "product" and not raw.get("item") and not b.guide:
+        raw = evidence.new_fields(raw, text)
     kind = raw["type"]
     if kind == "cancel":
         if previous:
@@ -388,49 +510,191 @@ def interpret(interpreter, shop, day, previous, db):
         return {"kind": "navigate", "tab": "orders"}
     if kind == "clarify":
         raise ValueError("I’m unsure which change or report you want. Nothing was saved.")
+    if kind != "query" and evidence.NEGATION.search(text.casefold().replace("’", "'")):
+        raise ValueError("No changes were made. Please check your request.")
     if kind == "sale":
+        evidence.check_money_roles(language.normalize(text), raw)
+        if (
+            raw.get("paid") == 0
+            and not raw.get("customer")
+            and raw.get("method", "cash") == "cash"
+            and not re.search(
+                r"credit|unpaid|paid|owe|due|balance|बाकी|കടം|ബാക്കി|उधार", language.normalize(text)
+            )
+        ):
+            raw.pop("paid")
         _sale_terms(raw, text, cat)
+        if raw.get("items") and not {"paid", "customer", "due"}.intersection(raw):
+            raw["items"] = evidence.source_order(text, raw["items"], cat)
+        evidence.check_assignments(text, raw.get("items", []), cat)
+    if kind == "promise":
+        people = [
+            a
+            for a in cat.accounts
+            if any(
+                remove_label(language.normalize(text), language.normalize(n))[1]
+                for n in [a["name"], *a.get("aliases", [])]
+            )
+        ]
+        if len(people) != 1:
+            raise ValueError("Choose the account and give the exact date of the promise.")
+        person = people[0]
+        if not raw.get("due") or raw["due"] not in text:
+            raise ValueError(
+                f"{person['name']} · What exact date did they promise to pay? Use YYYY-MM-DD."
+            )
+        if (
+            raw.get(person["kind"])
+            and cat.account(raw[person["kind"]], person["kind"]) != person["id"]
+        ):
+            raise ValueError("Check the account before recording the promise.")
+        return {"type": "promise", person["kind"]: person["id"], "due": raw["due"]}
     for key in ("customer", "supplier", "name", "barcode"):
-        if key in raw and language.normalize(raw[key]) not in language.normalize(text):
+        if (
+            kind != "query"
+            and key in raw
+            and not remove_label(language.normalize(text), language.normalize(raw[key]))[1]
+        ):
             raise ValueError("Check the name or barcode before continuing.")
+    if kind == "payment":
+        if direction_declined:
+            raise ValueError("Was this money received or paid? No payment was recorded.")
+        roles = [role for role in ("customer", "supplier") if raw.get(role)]
+        if len(roles) != 1 or not raw.get("amount"):
+            raise ValueError("Who paid whom, and how much? No payment was recorded.")
+        role = roles[0]
+        matches = [
+            a
+            for a in cat.accounts
+            if any(
+                remove_label(language.normalize(text), language.normalize(name))[1]
+                for name in [a["name"], *a.get("aliases", [])]
+            )
+        ]
+        if not matches:
+            from difflib import get_close_matches
+
+            by_name = {
+                language.normalize(a["name"]): a["name"] for a in cat.accounts if a["kind"] == role
+            }
+            options = get_close_matches(language.normalize(raw[role]), by_name, n=3, cutoff=0.7)
+            if options:
+                raise ValueError(
+                    "Check the account name. Did you mean "
+                    + " or ".join(by_name[o] for o in options)
+                    + "? No payment was recorded."
+                )
+        if len(matches) != 1 or matches[0]["kind"] != role:
+            raise ValueError("Check the account name and whether you paid or received money.")
+        if cat.account(raw[role], role) != matches[0]["id"]:
+            raise ValueError("Check the account before recording this payment.")
     if kind == "query":
+        if raw.get("item"):
+            raw["item"] = evidence.resolve_unit_label(raw["item"], cat)
+        if (
+            raw.get("topic") == "credit"
+            and sarvam.numbers(language.normalize(text))
+            and not b.context
+        ):
+            raise ValueError("Did you want to record a payment or check the outstanding balance?")
         if raw.get("item") in ("ALL", "all"):
             raw.pop("item")
         if raw.get("item"):
-            label = language.normalize(raw["item"])
-            choices = {cat.item(k) for k in cat.names if remove_label(label, k)[1]}
-            if len(choices) == 1 and not re.search(r"\d", label):
-                raw["item"] = choices.pop()
+            sku = cat.item(raw["item"])
+            active = b.context.item if b.context and b.context.item in shop["products"] else None
+            _, named = evidence.without_products(
+                language.normalize(text), cat, set(shop["products"])
+            )
+            if not named and active and sku == active and evidence.context_reference(text):
+                raw["item"] = active
+            elif (
+                not named
+                and active
+                and not sku
+                and evidence.context_reference(raw["item"])
+                and evidence.context_reference(text)
+            ):
+                raw["item"] = active
             else:
-                raw["item"] = _reference(cat, label)
+                try:
+                    evidence.bind(
+                        text, raw, cat, selected, i.key, i.charge, verified=data.get("extracted")
+                    )
+                except aliases.ProductChoice as exc:
+                    # Questions never teach names, so the question must not promise to.
+                    raise aliases.ProductChoice(
+                        exc.phrase, exc.options, aliases.question(exc.phrase, [], remember=False)
+                    ) from None
+                raw["item"] = _reference(cat, raw["item"])
+        elif raw.get("topic") in {
+            "units",
+            "stock",
+            "price",
+            "profit",
+            "expiry",
+            "forecast",
+            "inventory",
+            "restock",
+        }:
+            _, named = evidence.without_products(
+                language.normalize(text), cat, set(shop["products"])
+            )
+            if len(named) > 1:
+                raise ValueError("Choose one product and pack for this report.")
+            if named:
+                raw["item"] = next(iter(named))
         if raw.get("topic") == "items_sold" and raw.get("item"):
             raw["topic"] = "units"
         return raw
     if b.reconsider:
         raise ValueError("Please ask a read-only question.")
-    if re.search(
-        r"\b(?:never|don't|do not|didn't|if|hypothetically|maybe)\b|मत |नहीं|ചേർക്കരുത്",
-        text.casefold().replace("’", "'"),
+    if not previous and kind in (
+        "sale",
+        "change",
+        "buy",
+        "product",
+        "pickup",
+        "watch",
+        "shared",
+        "receive",
+        "writeoff",
     ):
-        raise ValueError("No changes were made. Please check your request.")
-    if kind in ("sale", "change", "buy", "product", "pickup", "watch", "shared"):
-        labels = [line["item"] for line in raw.get("items", [])]
-        if raw.get("item"):
-            labels.append(raw["item"])
-        words = language.normalize(text)
-        named = {cat.item(k) for k in cat.names if remove_label(words, k)[1]}
-        if any(_reference(cat, label) not in named for label in labels):
-            raise ValueError("I can’t verify that product in your request. Choose it in Stock.")
+        evidence.bind(text, raw, cat, selected, i.key, i.charge, verified=data.get("extracted"))
+    if not previous and (
+        kind in {"receive", "writeoff"} or (kind == "product" and raw.get("item") and "qty" in raw)
+    ):
+        evidence.require_stock_instruction(text, cat)
+    if kind in {"receive", "product", "buy", "writeoff", "sale", "change", "payment"} and re.search(
+        r"(?:^|[\s₹])[-−]\s*\d", language.normalize(text)
+    ):
+        raise ValueError("Check the quantity and amount. Nothing was saved.")
+    if kind == "writeoff":
+        sku = _reference(cat, raw.get("item", ""))
+        rest, _ = evidence.without_products(language.normalize(text), cat, {sku})
+        if not raw.get("qty") or sarvam.numbers(rest) != [str(raw["qty"])]:
+            raise ValueError("How much stock was damaged or lost?")
+        evidence.verify_measures(rest, [(shop["products"][sku], raw["qty"])])
+        return {"type": "writeoff", "item": sku, "qty": raw["qty"]}
     if kind in ("product", "credit_request", "request", "buy", "payment", "sale", "change"):
         amounts = [v for k, v in raw.items() if k in language._MONEY_FIELDS or k == "qty"]
         amounts.extend(line["qty"] for line in raw.get("items", []))
-        available = Counter(Decimal(n) for n in sarvam.numbers(language.normalize(text)))
-        if Counter(Decimal(str(n)) for n in amounts if n) - available:
+        number_source = language.normalize(text)
+        if kind in {"product", "buy"} and raw.get("item"):
+            number_source, _ = evidence.without_products(
+                number_source, cat, {_reference(cat, raw["item"])}
+            )
+            number_source = _SHELF.sub(" ", number_source)
+            number_source = re.sub(r"\b\d{4}-\d\d-\d\d\b", " ", number_source)
+            number_source = re.sub(language._SIZE, " ", number_source)
+            if kind == "product":
+                evidence.check_money_roles(number_source, raw)
+        available = Counter(Decimal(n) for n in sarvam.numbers(number_source))
+        if Counter(Decimal(str(n)) for n in amounts if n or kind == "product") - available:
             raise ValueError("Please check the amount and quantity.")
     if kind == "receive":
         try:
             action = _receive(raw, cat, text, day, previous)
-        except ValueError:
+        except ValueError as error:
             # The model sometimes invents an absolute date or a package multiplier.
             # Recover only a non-executable question. Dates must be independently bound
             # to an explicit source span and all remaining numbers must still match.
@@ -446,7 +710,15 @@ def interpret(interpreter, shop, day, previous, db):
             }:
                 raise
             base = {k: v for k, v in raw.items() if k not in {"expiry", "expiryDays", "perPack"}}
-            action = _receive(base, cat, text, day, None)
+            try:
+                action = _receive(base, cat, text, day, None)
+            except ValueError:
+                if str(error) == _BAD and raw.get("item") and cat.item(raw["item"]):
+                    product = shop["products"][cat.item(raw["item"])]["name"]
+                    raise ValueError(
+                        f"{product} · Check the quantity and give an exact expiry or due date (YYYY-MM-DD)."
+                    ) from error
+                raise
             if "_pack" not in action or "expiry" not in action or "qty" in action:
                 raise
     elif previous:
