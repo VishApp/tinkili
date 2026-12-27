@@ -6,7 +6,7 @@ type Receipt = {
   razorpay_payment_id: string
   razorpay_signature: string
 }
-type RazorpaySDK = new (options: Record<string, unknown>) => { open: () => void }
+type RazorpaySDK = new (options: Record<string, unknown>) => { open: () => void; close: () => void }
 declare global {
   interface Window {
     Razorpay?: RazorpaySDK
@@ -17,22 +17,44 @@ function sdk() {
   if (window.Razorpay) return Promise.resolve(window.Razorpay)
   return (loading ??= new Promise<RazorpaySDK>((resolve, reject) => {
     const script = document.createElement('script')
+    const timeout = window.setTimeout(() => fail(), 15000)
     const fail = () => {
+      window.clearTimeout(timeout)
+      script.onerror = script.onload = null
       loading = undefined
       script.remove()
       reject(new Error('Razorpay could not load. Check your internet connection.'))
     }
     script.src = 'https://checkout.razorpay.com/v1/checkout.js'
-    script.onload = () => (window.Razorpay ? resolve(window.Razorpay) : fail())
+    script.onload = () => {
+      window.clearTimeout(timeout)
+      if (window.Razorpay) resolve(window.Razorpay)
+      else fail()
+    }
     script.onerror = fail
     document.head.appendChild(script)
   }))
 }
 
-async function pay(order: PayOrder) {
+async function pay(order: PayOrder, origin: string) {
   if (!order.keyId.startsWith('rzp_test_')) throw new Error('Only Razorpay Test is supported.')
   const Gateway = await sdk()
+  if (location.href !== origin) throw new Error('Checkout closed. Return to your order to pay.')
   return new Promise<Receipt>((resolve, reject) => {
+    const guard = crypto.randomUUID()
+    let closed = false
+    function finish(receipt?: Receipt) {
+      if (closed) return
+      closed = true
+      window.removeEventListener('popstate', onBack, true)
+      if (history.state?.tinkiliCheckout === guard) history.back()
+      if (receipt) resolve(receipt)
+      else reject(new Error('Checkout closed. Check payment or cancel your order.'))
+    }
+    function onBack() {
+      finish()
+      popup.close()
+    }
     const popup = new Gateway({
       key: order.keyId,
       order_id: order.id,
@@ -40,23 +62,27 @@ async function pay(order: PayOrder) {
       currency: 'INR',
       name: 'Tinkili',
       description: 'Grocery pickup · Test payment',
-      prefill: { name: 'Asha', email: 'asha@example.com', contact: '9000090000' },
-      readonly: { email: true, contact: true, name: true },
       theme: { color: '#443fc8' },
       remember_customer: false,
       timeout: 300,
       modal: {
-        ondismiss: () =>
-          reject(new Error('Checkout closed. Use Check payment before trying again.')),
+        handleback: false,
+        ondismiss: () => finish(),
       },
       handler: (value: Receipt) =>
-        resolve({
+        finish({
           razorpay_order_id: value.razorpay_order_id,
           razorpay_payment_id: value.razorpay_payment_id,
           razorpay_signature: value.razorpay_signature,
         }),
     })
-    popup.open()
+    history.pushState({ tinkiliCheckout: guard }, '', location.href)
+    window.addEventListener('popstate', onBack, true)
+    try {
+      popup.open()
+    } catch {
+      finish()
+    }
   })
 }
 export async function payTest(orderId: string, revision: number, requestId: string) {
@@ -67,8 +93,9 @@ export async function payTest(orderId: string, revision: number, requestId: stri
     saved = JSON.parse(sessionStorage.getItem(key) || 'null')
   } catch {}
   if (!saved) {
+    const origin = location.href
     const checkout = await request<PayOrder>(url + 'checkout', { requestId, revision })
-    const data = await pay(checkout)
+    const data = await pay(checkout, origin)
     saved = { data, id: crypto.randomUUID() }
     try {
       sessionStorage.setItem(key, JSON.stringify(saved))
