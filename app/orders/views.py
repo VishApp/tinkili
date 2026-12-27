@@ -7,7 +7,7 @@ from app.shop.domain import rupees
 from app.shop.locations import product_labels, store_name
 
 from . import access, checkout, lifecycle
-from .lifecycle import CUSTOMER, PIN_TRIES
+from .lifecycle import PIN_TRIES
 
 
 def can_simulate():
@@ -15,7 +15,9 @@ def can_simulate():
 
 
 def customer_name(s, user):
-    return s["buyers"][invites.digest(user.uid)] if user.role == "shopper" else CUSTOMER
+    if user.role == "shopper":
+        return s["buyers"][invites.digest(user.uid)]
+    return "Guest " + access.session_id(user)[:6].upper()
 
 
 def amounts(order):
@@ -27,17 +29,27 @@ def amounts(order):
 
 def _public(order, view, now):
     result = {k: order[k] for k in ("id", "status", "createdAt", "expiresAt")}
-    result.update(amounts(order), customer=order.get("customer", CUSTOMER))
+    result.update(amounts(order), customer=order.get("customer", "Guest"))
     if lifecycle.locked(order, now):
         result.update(attemptsLeft=0, lockUntil=order["lockUntil"])
     else:
         result["attemptsLeft"] = PIN_TRIES - order.get("failures", 0)
     if order["status"] == "accepted" and order.get("checkout"):
         result["paymentPending"] = True
+        if order.get("attemptFailed"):
+            result["attemptFailed"] = True
         result["canResume"] = datetime.fromisoformat(order["expiresAt"]) > now + timedelta(
             minutes=6
         )
-    if view == "shopper" and order["status"] in {"paid", "packing", "ready"}:
+    if order.get("refund"):
+        result["refundStatus"] = order["refund"]["status"]
+    if extra := order.get("extraPayments"):
+        result["extraRefunds"] = [row["status"] for row in extra.values()]
+    if (
+        view == "shopper"
+        and not order.get("refund")
+        and order["status"] in {"paid", "packing", "ready"}
+    ):
         result["pin"] = order["pin"]
     if view == "shopper" and order.get("payment", "").startswith("pay_"):
         result["paymentId"] = order["payment"]
@@ -66,7 +78,8 @@ def board(s, now, view, user):
         sessionId=session,
         revision=s["revision"],
         store=store_name(s),
-        storeKey=s.get("storeKey", "lakshmi"),
+        storeKey=s.get("storeKey", "owner"),
+        **({"storeName": s.get("storeName")} if user.role == "owner" else {}),
         customer=customer_name(s, user),
         products=products,
         checkoutEnabled=checkout.enabled(),
