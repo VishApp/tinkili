@@ -21,6 +21,10 @@ LANGUAGES = DIRECT | frozenset("as brx doi kok ks mai mni ne sa sat sd ur".split
 _OFFLINE = "Sarvam is unavailable. Try typing a short command or use the shop controls."
 
 
+class Unresolved(ValueError):
+    """Nothing in the request was understood, so the conversation keeps its subject."""
+
+
 def language_code(lang: str) -> str:
     code = lang.lower().replace("_", "-").split("-")[0]
     code = {"or": "od", "hinglish": "hi"}.get(code, code)
@@ -83,11 +87,11 @@ def _circuit(path, delay):
 
 def post(path: str, key: str, charge: Charge, paise: int, **kwargs) -> dict:
     if not key:
-        raise ValueError(_OFFLINE)
+        raise Unresolved(_OFFLINE)
     for attempt in (1, 2):
         with _breaker_lock:
             if time.monotonic() < _breakers.get(path, (0, 0))[1]:
-                raise ValueError(_BUSY)
+                raise Unresolved(_BUSY)
         with usage.measure(path, kwargs) as meter:
             charge(paise)
             activity.provider(paise)
@@ -116,14 +120,14 @@ def post(path: str, key: str, charge: Charge, paise: int, **kwargs) -> dict:
             except httpx.TimeoutException:
                 meter.outcome["reason"] = "timeout"
                 _circuit(path, 0)
-                raise ValueError(_OFFLINE) from None
+                raise Unresolved(_OFFLINE) from None
             except (httpx.HTTPError, ValueError) as exc:
                 meter.outcome["reason"] = "http" if isinstance(exc, httpx.HTTPError) else "invalid_response"
-                raise ValueError(_OFFLINE) from None
+                raise Unresolved(_OFFLINE) from None
         if attempt == 2 or delay > 2:
             break
         time.sleep(delay)
-    raise ValueError(_BUSY)
+    raise Unresolved(_BUSY)
 
 
 def validate_wav(audio: bytes) -> tuple[bytes, int]:
@@ -227,7 +231,7 @@ def translate(text: str, source: str, target: str, key: str, charge: Charge) -> 
     )
     result = data.get("translated_text")
     if not isinstance(result, str) or not result.strip() or len(result) > 4000:
-        raise ValueError(_OFFLINE)
+        raise Unresolved(_OFFLINE)
     for marker, value in protected.items():
         if result.count(marker) != 1:
             raise ValueError("Check the original amount or code.")
