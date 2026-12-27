@@ -383,3 +383,18 @@ body:has(.tk-language-modal[open]) #root {
     bottom: 0;
   }
 }
+
+.tk-language-choice:has(.reply-format) {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.tk-language-choice .reply-format {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: 12px;
+}
+.tk-language-choice .reply-format + span {
+  margin-left: 0;
+}
