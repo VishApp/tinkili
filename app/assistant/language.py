@@ -133,13 +133,30 @@ class Catalog:
         self.products = products
         self.names = defaultdict(set)
         self.accounts = accounts
+
+        def kind(p):
+            words = re.sub(_SIZE, " ", normalize(p["name"])).split()
+            return [w for w in words if not w.isdigit() and not re.fullmatch(_UNITS, w)]
+
         for product in products:
             labels = product.get("labels") or product_labels(product)
+            own = {normalize(n) for n in (product["name"], *product.get("aliases", []))}
+            mine = kind(product) if labels else []
+            others = [(o["id"], kind(o)) for o in products if o is not product] if labels else []
             for alias in (product["name"], *product.get("aliases", []), *labels):
                 label = normalize(alias)
                 if not label:
                     continue
                 self.names[label].add(product["id"])
+                if alias in labels and label not in own and not re.search(_SIZE, label):
+                    # Sample search words name a kind of goods. They also cover the shop's own
+                    # products of that kind (named last, as in "Sunflower oil 1L"), so the
+                    # merchant is asked which one is meant.
+                    said = label.split()
+                    goods = said if set(said) <= set(mine) else mine
+                    self.names[label].update(
+                        id for id, name in others if goods and name[-len(goods):] == goods
+                    )
                 packed = re.fullmatch(rf"(.+?) ({_SIZE})", label)
                 if packed:
                     self.names[f"{packed[2]} {packed[1]}"].add(product["id"])
