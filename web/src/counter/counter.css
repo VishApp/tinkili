@@ -884,3 +884,52 @@ label.row:has(.update-language) {
   color: inherit;
   padding-inline: 5px;
 }
+
+.counter .voice-pane :is(.brand, .store-choice, .tk-language-trigger, .history, .type-toggle) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.counter.welcome .work .content,
+.counter.welcome .stack > .advice {
+  flex: 0 0 auto;
+}
+.counter.welcome .work .stack > .actionrow {
+  margin-top: 0;
+}
+.stock-loss summary {
+  cursor: pointer;
+  padding: 12px 0;
+  color: var(--a-grey);
+}
+.offline-notes {
+  width: min(100%, 410px);
+  margin: 0 auto;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.offline-notes textarea {
+  min-height: 92px;
+  font: inherit;
+}
+.startup:has(.offline-notes) {
+  max-height: 100dvh;
+  overflow-y: auto;
+}
+
+.counter-stock {
+  border-top: 1px solid var(--a-line);
+  padding-top: 4px;
+}
+.counter-stock > .link {
+  min-height: 44px;
+  padding-inline: 0;
+}
+.counter-stock .line > bdi {
+  max-width: 38%;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.counter-stock .line > svg:last-child {
+  color: var(--a-grey);
+  flex: none;
+}
