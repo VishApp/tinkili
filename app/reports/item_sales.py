@@ -6,6 +6,7 @@ from app.assistant.words import remove_label
 from app.shop.domain import check, day_after, norm, product
 
 from .periods import period_for
+from .windows import LABEL, bounds
 
 _COUNT = r"\b(?:how many|how much|number of|quantity|count|kitn[aei]|ethra)\b|कितन|എത്ര"
 _SOLD = r"\b(?:sold|sell|selling|bike|bika|biki|becha|beche|vittu|vittathu)\b|बेच|बिक[ेीा]|വിറ്റ|വിൽക്ക"
@@ -75,9 +76,9 @@ def sold_query(text, cat):
 def units_answer(shop, action, day):
     pack = product(shop, action.get("item"))
     period = action.get("period", "day")
-    spans = {"day": (1, "Today"), "week": (7, "Last 7 days"), "month": (30, "Last 30 days")}
-    check(period in spans, "Choose today, the last 7 days or the last 30 days.")
-    days, label = spans[period]
+    check(period in LABEL, "Choose a supported report period.")
+    day, days = bounds(day, period)
+    label = LABEL[period]
     dates = [day_after(day, -offset) for offset in reversed(range(days))]
     series = []
     for date in dates:
@@ -121,7 +122,7 @@ def _amount(unit, count):
 def spoken_units(insight):
     when = {"day": "today", "week": "in the last seven days", "month": "in the last thirty days"}
     amount = _amount(insight["unit"], insight["sold"])
-    return f"You sold {amount} of {insight['product']} {when[insight['period']]}."
+    return f"You sold {amount} of {insight['product']} {when.get(insight['period'], LABEL[insight['period']].lower())}."
 
 
 def follow_up(text, context):
