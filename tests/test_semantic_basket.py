@@ -37,6 +37,25 @@ def provider(monkeypatch):
         payload = kwargs["json"]
         assert payload["model"] == "sarvam-105b"
         schema = payload["response_format"]["json_schema"]
+        if schema["name"] == "catalogue_evidence":
+            data = json.loads(payload["messages"][1]["content"])
+            assert "private trade label" not in str(data)
+            charge(paise)
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "mentions": [data["text"]]
+                                    if data["text"] in ("अमरूद", "दूध")
+                                    else []
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
         assert schema["name"] == "shopping_list" and schema["strict"]
         assert schema["schema"]["properties"]["items"]["minItems"] == 1
         request = json.loads(payload["messages"][1]["content"])
@@ -212,3 +231,48 @@ def test_provider_cannot_overwrite_the_buyers_live_revision(buyer, provider, mon
     assert propose(buyer).status_code == 409
     orders = buyer.get("/api/orders").json()["orders"]
     assert len(orders) == 1 and orders[0]["items"][0]["qty"] == 1
+
+
+@pytest.mark.parametrize("phrase", ["2 dragonfruit", "2 पपीता", "2 green guava"])
+def test_wrong_product_cannot_be_substituted(buyer, provider, phrase):
+    shop = buyer.get("/api/shop").json()["shopId"]
+
+    def rename(state):
+        state["products"]["bread"].update(name="Guava", aliases=[])
+        return state, None
+
+    main.app.state.db.transact(shop, rename)
+    provider[1].append([dict(name="Guava", unit="loaf", source=phrase)])
+    assert propose(buyer, "Please pop " + phrase + " into my basket").status_code == 422
+    assert buyer.get("/api/orders").json()["orders"] == []
+
+
+@pytest.mark.parametrize(
+    "text,status",
+    [
+        ("Could you put 3 of the bread in my bag?", 200),
+        ("Please pop 3 boxes of bread in the bag", 422),
+        ("Please pop 3 bread and 2 tea in my bag", 422),
+        ("Please pop 3 stale bread in the bag", 422),
+    ],
+)
+def test_noun_only_quote_can_only_use_an_adjacent_explicit_count(buyer, provider, text, status):
+    provider[1].append([dict(BREAD, source="bread")])
+    response = propose(buyer, text)
+    assert response.status_code == status
+    if status == 200:
+        assert response.json()["items"] == [dict(item="bread", qty=3)]
+    assert buyer.get("/api/orders").json()["orders"] == []
+
+
+def test_same_brand_different_product_is_never_a_match(buyer, provider):
+    shop = buyer.get("/api/shop").json()["shopId"]
+
+    def rename(state):
+        state["products"]["bread"].update(name="Coral Beans", aliases=[])
+        return state, None
+
+    main.app.state.db.transact(shop, rename)
+    provider[1].append([dict(name="Coral Beans", unit="loaf", source="4 Coral Peas")])
+    assert propose(buyer, "Please pop 4 Coral Peas into my bag").status_code == 422
+    assert buyer.get("/api/orders").json()["orders"] == []
