@@ -168,6 +168,12 @@ def _receive(raw, cat, text, day, previous):
         for k in ("qty", "cost", "paid", "perPack")
         if action.get(k) is not None
     )
+    # A count that was never said ("some oil", or only the pack size in "oil 500 ml") is
+    # asked for instead of guessed. Other invented numbers are still rejected below.
+    if (qty := action.get("qty")) is not None and not actual[Decimal(str(qty))] and not previous:
+        stated[Decimal(str(action.pop("qty")))] -= 1
+        if _unit(action.get("unit", p["unit"])) in {"ml", "litre", "g", "kg"}:
+            action.pop("unit", None)
     if action.get("perPack") == 1 and not actual[1]:
         action.pop("perPack")
         stated[1] -= 1
@@ -374,6 +380,20 @@ def interpret(interpreter, shop, day, previous, db):
         ):
             i.route = "local"
             return _pack_count(previous, int(number[0]))
+    if previous and "qty" not in previous and not previous.get("_pack"):
+        # The open delivery asked how many arrived. A bare count, or a count with the
+        # product's own unit, answers it without asking the model to reread the shop.
+        unit = next(p["unit"] for p in cat.products if p["id"] == previous["item"])
+        words = language.normalize(text).split()
+        number = sarvam.numbers(" ".join(words))
+        if (
+            len(number) == 1
+            and number[0].isdigit()
+            and int(number[0]) > 0
+            and all(w == number[0] or _unit(w) == _unit(unit) for w in words)
+        ):
+            i.route = "local"
+            return {**previous, "qty": int(number[0])}
     if not (b.guide or b.reconsider or previous):
         from app.reports import balances, grounding
 
