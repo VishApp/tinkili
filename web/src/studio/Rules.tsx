@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Icon } from '../shared/Art'
+import type { ReportPeriod } from '../shared/model'
 
 type Rule = {
   id: string
   topic: string
   lang: string
-  period: 'day' | 'week' | 'month' | 'yesterday'
+  period: ReportPeriod
   days?: number
   view: 'auto' | 'compare' | 'trend' | 'breakdown'
   hasItem: boolean
@@ -55,8 +56,8 @@ const languages = new Intl.DisplayNames('en', { type: 'language' })
 const status = { pending: 'Pending', approved: 'Approved', disabled: 'Disabled' }
 function period(rule: Rule, topic = rule.topic) {
   const planning = topic === 'restock' || topic === 'inventory'
-  if (rule.period === 'yesterday' && !rule.days) return 'Yesterday'
-  const n = rule.days ?? { day: planning ? 2 : 1, week: 7, month: 30, yesterday: 1 }[rule.period]
+  if (rule.period !== 'day' && rule.period !== 'week' && rule.period !== 'month') return label(rule.period)
+  const n = rule.days ?? { day: planning ? 2 : 1, week: 7, month: 30 }[rule.period]
   return planning ? n + '-day plan' : n === 1 ? 'Today' : 'Last ' + n + ' days'
 }
 
