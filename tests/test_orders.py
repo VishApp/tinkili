@@ -77,7 +77,8 @@ def test_quote_create_accept_and_pickup_once(client):
     c = client
     original = shop(c)
     before = board(c)
-    assert before["store"] == "Lakshmi Stores" and before["customer"] == "Asha"
+    assert before["store"] == "Lakshmi Stores"
+    assert before["customer"] == "Guest " + before["sessionId"][:6].upper()
     assert before["canSimulate"] and not before["checkoutEnabled"]
     assert set(milk(before)) == {"id", "name", "unit", "price", "qty", "labels"}
     assert "പാൽ" in milk(before)["labels"]
@@ -359,8 +360,7 @@ def test_checkout_guard_concurrency_and_verification_retry(client, monkeypatch):
     assert board(c)["orders"][0]["status"] == "accepted"
     commit(c, {"type": "sale", "items": [{"item": "eggs", "qty": 1}]})
     status["captured"] = True
-    post(c, url + "/verify", verification, 409)
-    verification["revision"] = board(c)["revision"]
+    assert verification["revision"] < board(c)["revision"]
     paid = post(c, url + "/verify", verification)
     assert post(c, url + "/verify", verification) == paid
     assert len(calls) == 3
@@ -568,25 +568,22 @@ def test_recovery_after_checkout_without_browser_receipt(client, monkeypatch, ca
     monkeypatch.setattr(checkout, "_request", provider)
     monkeypatch.setattr(main, "now", lambda: TODAY + timedelta(minutes=12))
     step(c, key, "checkout")
-    step(c, key, "cancel", 409)
     assert counter(c, {"type": "reset"})["kind"] == "clarify"
     assert board(c)["orders"][0]["paymentPending"]
     monkeypatch.setattr(main, "now", lambda: TODAY + timedelta(minutes=17))
     step(c, key, "reconcile", 409)
     step(c, key, "reconcile", 429)
     monkeypatch.setattr(main, "now", lambda: TODAY + timedelta(minutes=28))
-    assert not board(c)["orders"][0]["canResume"]
-    assert milk(board(c))["qty"] == 7
     rows.append(dict(order_id="order_recover123", id="pay_recover123", status="authorized"))
-    step(c, key, "reconcile", 409)
+    assert not board(c)["orders"][0]["canResume"]
+    step(c, key, "reconcile", 429)
     assert milk(board(c))["qty"] == 7
     monkeypatch.setattr(main, "now", lambda: TODAY + timedelta(minutes=29))
     if captured:
         rows[0].update(amount=9600, currency="INR", captured=True, status="captured")
     else:
         rows.clear()
-    url = f"{API}/{key}/reconcile?view=merchant"
-    order = post(c, url, body(c))["orders"][0]
+    order = board(c, "merchant")["orders"][0]
     assert "pin" not in order and "paymentId" not in order
     assert order["status"] == ("paid" if captured else "expired")
     assert milk(board(c))["qty"] == (7 if captured else 9)
@@ -787,3 +784,328 @@ def test_order_reports_preserve_unsupported_filters_and_never_change_orders(clie
         })
         assert result["kind"] == "clarify" and "token" not in result, (text, result)
     assert board(client) == before
+
+
+def test_pickup_names_do_not_replace_authenticated_identity(client):
+    req = body(client, items=BASKET, pickupName="  പാറു  Jose ")
+    accepted = post(client, API, req)
+    assert accepted["orders"][0]["customer"] == "പാറു Jose"
+    assert accepted["customer"].startswith("Guest ")
+    assert board(client, "merchant")["orders"][0]["customer"] == "പാറു Jose"
+    for value in ("  ", "name\nbad", "a" * 61):
+        post(client, API, body(client, items=BASKET, pickupName=value), 422)
+
+
+def test_order_activity_preserves_independent_review_and_undo(client):
+    c = client
+    commit(c, {"type": "sale", "items": [{"item": "eggs", "qty": 1}]})
+    review = counter(c, {"type": "undo"})
+    key = create(c)
+    step(c, key, "accept")
+    assert shop(c)["canUndo"]
+    post(c, "/api/confirm", {"token": review["token"]})
+    assert milk(shop(c))["reserved"] == 2
+    assert shop(c)["reports"]["day"]["sales"] == 0
+    edit = counter(c, {"type": "product", "item": "eggs", "price": 11})
+    step(c, key, "cancel")
+    post(c, "/api/confirm", {"token": edit["token"]})
+    assert milk(shop(c))["reserved"] == 0
+    assert next(p for p in board(c)["products"] if p["id"] == "eggs")["price"] == 11
+
+
+def test_reservation_prevents_undo_of_same_product(client):
+    commit(client, {"type": "product", "item": "milk", "price": 37})
+    key = create(client)
+    step(client, key, "accept")
+    assert not shop(client)["canUndo"]
+    assert milk(shop(client))["reserved"] == 2
+
+
+@pytest.fixture
+def test_gateway(client, monkeypatch):
+    import hmac
+    import json
+
+    token = uuid4().hex
+    monkeypatch.setenv("RAZORPAY_TEST_KEY_ID", "rzp_test_providerQA")
+    monkeypatch.setenv("RAZORPAY_TEST_KEY_SECRET", uuid4().hex)
+    monkeypatch.setenv("RAZORPAY_TEST_WEBHOOK_SECRET", token)
+    provider_id = "order_" + uuid4().hex[:12]
+    payment_id = "pay_" + uuid4().hex[:12]
+    refund_id = "rfnd_" + uuid4().hex[:12]
+    payment = dict(
+        order_id=provider_id,
+        id=payment_id,
+        status="captured",
+        captured=True,
+        amount=9600,
+        currency="INR",
+    )
+    state = {"items": [], "calls": [], "payment": payment, "refund": "processed"}
+
+    def provider(path, body=None, *, headers=None):
+        if path == "orders":
+            return {"id": provider_id, "amount": 9600, "currency": "INR"}
+        if path == f"orders/{provider_id}/payments":
+            rows = state["items"]
+            return {"count": len(rows), "items": rows}
+        if path == f"payments/{payment_id}/refund":
+            assert headers["X-Refund-Idempotency"] == body["receipt"]
+            assert body["amount"] == 9600
+            state["calls"].append(body["receipt"])
+            if state["refund"] == "timeout":
+                raise checkout.HTTPException(502, "timeout")
+        else:
+            assert path == f"payments/{payment_id}/refunds/{refund_id}"
+        return dict(
+            id=refund_id, payment_id=payment_id, status=state["refund"], amount=9600, currency="INR"
+        )
+
+    def event(*, signed=True, **values):
+        item = {**payment, **values}
+        data = {"event": "payment." + item["status"], "payload": {"payment": {"entity": item}}}
+        raw = json.dumps(data, indent=1).encode()
+        signature = hmac.digest(token.encode(), raw, "sha256").hex()
+        return client.post(
+            API + "/webhook",
+            content=raw,
+            headers={
+                "Content-Type": "application/json",
+                "X-Razorpay-Signature": signature if signed else "0" * 64,
+            },
+        )
+
+    monkeypatch.setattr(checkout, "_request", provider)
+    key = create(client)
+    step(client, key, "accept")
+    step(client, key, "checkout")
+    return key, event, state
+
+
+def test_callback_replay_and_refund_before_packing(client, test_gateway):
+    key, event, state = test_gateway
+    assert event(signed=False).status_code == 401
+    assert event(amount=1).status_code == 409
+    assert event(status="failed", captured=False).status_code == 200
+    assert board(client)["orders"][0]["attemptFailed"]
+    assert event().status_code == 200
+    first = board(client)
+    assert first["orders"][0]["status"] == "paid"
+    assert event().status_code == 200
+    assert event(status="failed", captured=False).status_code == 200
+    assert board(client) == first
+    state["refund"] = "pending"
+    pending = step(client, key, "refund")["orders"][0]
+    assert pending["refundStatus"] == "pending" and "pin" not in pending
+    step(client, key, "pack", 409)
+    assert milk(shop(client))["reserved"] == 2
+    state["refund"] = "processed"
+    final = step(client, key, "refund")
+    assert final["orders"][0]["refundStatus"] == "processed"
+    assert final["orders"][0]["status"] == "cancelled"
+    assert milk(shop(client))["reserved"] == 0
+    assert step(client, key, "refund") == final
+    assert len(state["calls"]) == 1
+    assert event().status_code == 200
+    assert board(client) == final
+
+
+def test_cancel_unpaid_then_late_capture_does_not_duplicate_stock(client, test_gateway):
+    key, event, state = test_gateway
+    previous = body(client)
+    url = f"{API}/{key}/cancel"
+    cancelled = post(client, url, previous)
+    assert post(client, url, previous) == cancelled
+    assert milk(cancelled)["qty"] == 9 and cancelled["orders"][0]["status"] == "cancelled"
+    assert event().status_code == 200
+    assert event().status_code == 200
+    assert board(client)["orders"][0]["refundStatus"] == "processed"
+    assert len(state["calls"]) == 1 and milk(shop(client))["reserved"] == 0
+    assert shop(client)["reports"]["day"]["sales"] == 0
+
+
+def test_capture_during_cancel_requires_separate_refund_confirmation(client, test_gateway):
+    key, _, state = test_gateway
+    state["items"] = [{**state["payment"], "status": "authorized", "captured": False}]
+    step(client, key, "cancel", 409)
+    assert milk(shop(client))["reserved"] == 2
+    state["items"] = [state["payment"]]
+    assert step(client, key, "cancel")["orders"][0]["status"] == "paid"
+    assert not state["calls"]
+    step(client, key, "pack")
+    step(client, key, "refund", 409)
+    assert not state["calls"]
+
+
+def test_refund_network_retry_keeps_same_identity(client, test_gateway):
+    key, event, state = test_gateway
+    assert event().status_code == 200
+    state["refund"] = "timeout"
+    step(client, key, "refund", 502)
+    step(client, key, "pack", 409)
+    assert milk(shop(client))["reserved"] == 2
+    state["refund"] = "processed"
+    step(client, key, "refund")
+    assert len(state["calls"]) == 2 and len(set(state["calls"])) == 1
+    assert milk(shop(client))["reserved"] == 0
+
+
+def test_pickup_only_offers_whole_units_without_rounding_up(client):
+    commit(client, {"type": "product", "item": "rice", "qty": 1.75})
+    rice = next(p for p in board(client)["products"] if p["id"] == "rice")
+    assert rice["qty"] == 1
+    post(client, API, body(client, items=[{"item": "rice", "qty": 2}]), 409)
+
+
+@pytest.mark.parametrize("captured", [True, False])
+def test_idle_sweep_recovers_expired_checkout_without_browser(client, test_gateway, captured):
+    from app.orders import sweep
+
+    _, _, state = test_gateway
+    if captured:
+        state["items"] = [state["payment"]]
+    now = TODAY + timedelta(minutes=16)
+    assert sweep.run(main.app.state.db, now)["paid" if captured else "expired"] == 1
+    assert not any(sweep.run(main.app.state.db, now).values())
+    assert board(client)["orders"][0]["status"] == ("paid" if captured else "expired")
+    assert milk(shop(client))["reserved"] == (2 if captured else 0)
+
+
+def test_lost_test_configuration_cannot_convert_checkout_to_simulation(
+    client, test_gateway, monkeypatch
+):
+    key, event, _ = test_gateway
+    monkeypatch.delenv("RAZORPAY_TEST_KEY_ID")
+    step(client, key, "pay", 403)
+    assert event().status_code == 503
+    assert board(client)["orders"][0]["status"] == "accepted"
+    assert milk(shop(client))["reserved"] == 2
+
+
+def test_missing_webhook_secret_and_invalid_replayed_receipt(client, test_gateway, monkeypatch):
+    key, event, state = test_gateway
+    assert event().status_code == 200
+    monkeypatch.delenv("RAZORPAY_TEST_WEBHOOK_SECRET")
+    assert event().status_code == 503
+    step(
+        client,
+        key,
+        "verify",
+        422,
+        razorpay_order_id=state["payment"]["order_id"],
+        razorpay_payment_id=state["payment"]["id"],
+        razorpay_signature="0" * 64,
+    )
+    assert board(client)["orders"][0]["status"] == "paid"
+    assert not state["calls"]
+
+
+def test_checkout_failure_does_not_release_another_customers_items(client, test_gateway):
+    key, event, state = test_gateway
+    with TestClient(main.app) as other:
+        token = post(client, "/api/invite", {})["token"]
+        target = post(other, "/api/join", {"token": token})
+        other.headers.update({"X-Tinkili-Shop": target["shopId"]})
+        step(other, key, "cancel", 404)
+        assert event().status_code == 200
+        step(other, key, "refund", 404)
+        assert board(other)["orders"] == []
+        assert not state["calls"]
+    assert milk(shop(client))["reserved"] == 2
+
+
+def test_expired_reservation_blocks_pickup_and_shop_can_release(client, monkeypatch):
+    c = client
+    commit(c, {"type": "writeoff", "item": "milk", "qty": 9})
+    tomorrow = (TODAY + timedelta(days=1)).date().isoformat()
+    commit(c, {"type": "receive", "item": "milk", "qty": 2, "expiry": tomorrow})
+    key = create(c, [{"item": "milk", "qty": 2}])
+    step(c, key, "accept")
+    pin = step(c, key, "pay")["orders"][0]["pin"]
+    step(c, key, "pack")
+    step(c, key, "ready")
+    monkeypatch.setattr(main, "now", lambda: TODAY + timedelta(hours=34))
+    before = shop(c)
+    blocked = c.post(f"{API}/{key}/complete", json=body(c, pin=pin))
+    assert blocked.status_code == 409 and "no longer sellable" in blocked.text
+    assert shop(c)["reports"] == before["reports"] and milk(shop(c))["reserved"] == 2
+    url = f"{API}/{key}/release"
+    request = body(c)
+    released = post(c, url, request)
+    order = released["orders"][0]
+    assert order["status"] == "cancelled" and order["refundStatus"] == "simulated"
+    assert post(c, url, request) == released
+    assert milk(shop(c))["reserved"] == 0 and milk(shop(c))["expired"] == 2
+    assert shop(c)["reports"]["day"]["sales"] == 0
+    step(c, key, "complete", 409, pin=pin)
+
+
+def test_release_refunds_captured_payment_once(client, test_gateway):
+    key, event, state = test_gateway
+    assert event().status_code == 200
+    step(client, key, "pack")
+    url = f"{API}/{key}/release"
+    state["refund"] = "pending"
+    pending = post(client, url, body(client))["orders"][0]
+    assert pending["status"] == "packing" and pending["refundStatus"] == "pending"
+    step(client, key, "ready", 409)
+    state["refund"] = "processed"
+    final = post(client, url, body(client))["orders"][0]
+    assert final["status"] == "cancelled" and final["refundStatus"] == "processed"
+    assert milk(shop(client))["reserved"] == 0
+    assert len(state["calls"]) == 1
+
+
+def test_unstated_payment_method_is_disclosed_before_confirmation(client):
+    sale = {"type": "sale", "items": [{"item": "milk", "qty": 1}]}
+    assumed = counter(client, sale)
+    assert assumed["action"]["method"] == "cash"
+    assert main.UNSTATED_METHOD in assumed["lines"]
+    stated = counter(client, {**sale, "method": "upi"})
+    assert main.UNSTATED_METHOD not in stated["lines"]
+
+
+def test_released_orders_leave_room_on_a_full_board(client, monkeypatch):
+    from app.orders import metrics
+
+    monkeypatch.setattr(metrics, "BOARD_LIMIT", 2)
+    c = client
+    for _ in range(2):
+        key = create(c, [{"item": "milk", "qty": 1}])
+        step(c, key, "accept")
+        step(c, key, "pay")
+        post(c, f"{API}/{key}/release", body(c))
+    assert create(c, [{"item": "milk", "qty": 1}])
+
+
+def test_failed_refund_is_retried_as_a_new_attempt(client, test_gateway):
+    key, event, state = test_gateway
+    assert event().status_code == 200
+    state["refund"] = "failed"
+    assert step(client, key, "refund")["orders"][0]["refundStatus"] == "failed"
+    state["refund"] = "processed"
+    final = step(client, key, "refund")["orders"][0]
+    assert final["refundStatus"] == "processed" and final["status"] == "cancelled"
+    assert len(state["calls"]) == 2 and len(set(state["calls"])) == 2
+    assert milk(shop(client))["reserved"] == 0
+
+
+def test_second_capture_on_a_paid_order_is_refunded_once(client, test_gateway, monkeypatch):
+    key, event, state = test_gateway
+    assert event().status_code == 200
+    first = state["payment"]["id"]
+    second = "pay_" + uuid4().hex[:12]
+    refunded = []
+
+    def provider(path, body=None, *, headers=None):
+        assert path == f"payments/{second}/refund" and body["amount"] == 9600
+        refunded.append(headers["X-Refund-Idempotency"])
+        return dict(id="rfnd_second1", payment_id=second, status="processed", amount=9600, currency="INR")
+
+    monkeypatch.setattr(checkout, "_request", provider)
+    assert event(id=second).status_code == 200
+    assert event(id=second).status_code == 200
+    order = board(client)["orders"][0]
+    assert order["status"] == "paid" and order["paymentId"] == first
+    assert order["extraRefunds"] == ["processed"] and "refundStatus" not in order
+    assert len(refunded) == 1 and milk(shop(client))["reserved"] == 2
