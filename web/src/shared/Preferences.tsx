@@ -55,8 +55,10 @@ export function LanguageSettings({
 export function Preferences({
   disabled,
   onDisplay,
+  voiceConfigured,
 }: {
   disabled?: boolean
+  voiceConfigured?: boolean
   onDisplay?: (id: string) => void
 }) {
   const { locale } = useWords()
@@ -70,6 +72,7 @@ export function Preferences({
       device={device}
       onDevice={setDevice}
       counter={Boolean(onDisplay)}
+      voiceConfigured={voiceConfigured}
       disabled={disabled}
     />
   )
