@@ -8,7 +8,7 @@ import secrets
 import sqlite3
 import threading
 from collections.abc import Callable
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -16,10 +16,13 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from app.platform import budget, snapshot
+
 IST = timezone(timedelta(hours=5, minutes=30))
 DEMO_LIFETIME = timedelta(days=1)
-MAX_BYTES = 950 * 1024
+MAX_BYTES = snapshot.MAX_BYTES
 UID_CALLS, IP_CALLS = 100, 300
+SHOP_PAISE = 2_500
 UID_PAISE, IP_PAISE, DAILY_PAISE = 1_500, 5_000, 10_000
 SHOPS, LIMITS = "tinkili_shops", "tinkili_limits"
 
@@ -60,14 +63,26 @@ class Store:
             if not isinstance(state, dict):
                 raise TypeError("Expected a shop snapshot.")
             payload = json.dumps(state, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-            if len(payload.encode()) > MAX_BYTES:
-                raise HTTPException(507, "This shop is full. No changes were saved.")
             doc = {**(old or {}), "content": payload}
             if shop_id.startswith("demo-"):
                 doc["expiresAt"] = old["expiresAt"] if old else _now() + DEMO_LIFETIME
             return [doc], result
 
         return self._atomic(SHOPS, [shop_id], change, related=related)
+
+    def _hydrate(self, pairs):
+        # Decode one shop at a time. A page of expanded ledgers can exceed the service memory.
+        for key, doc in pairs:
+            if snapshot.segmented(doc):
+                row = None
+                if "expiresAt" not in doc or doc["expiresAt"] > _now():
+                    row = self._atomic(
+                        SHOPS, [key], lambda rows: (rows, rows[0]), administrative=True
+                    )
+                # Keep the page cursor even if the shop expires between the query and read.
+                doc = row or {"expiresAt": datetime.min.replace(tzinfo=UTC)}
+            if doc:
+                yield key, doc
 
     def check_active(self, shop_id: str) -> None:
         self._atomic(SHOPS, [shop_id], lambda rows: (rows, None))
@@ -91,6 +106,11 @@ class Store:
             (f"{day}-userSpend-{user}", paise, UID_PAISE, "account", "paise"),
             (f"{day}-ipSpend-{network}", paise, IP_PAISE, "network", None),
         ]
+        if meter:
+            shard = int(user[:8], 16) % budget.SHARDS
+            limits[0] = (f"{day}-global-{shard:02}", paise, DAILY_PAISE, "service", None)
+            if meter.shop:
+                limits.append((f"{day}-shopSpend-{_digest(day + meter.shop)}", paise, SHOP_PAISE, "shop", None))
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
 
         def reserve(rows):
@@ -98,10 +118,10 @@ class Store:
             usage = rows[1].get("usage") if rows[1] else None
             restored = baseline(json.loads(usage) if usage else {})
             for row, (_, amount, cap, scope, field) in zip(rows, limits, strict=True):
-                total = (row["content"] if row else 0) + amount
+                total = round((row["content"] if row else 0) + amount, 6)
                 offset = restored[field] if field else 0
-                if total - offset > cap:
-                    target = {"account": "your account", "network": "this network", "service": "Tinkili"}
+                if round(total - offset, 6) > cap:
+                    target = {"account": "your account", "network": "this network", "service": "Tinkili", "shop": "this shop"}
                     raise HTTPException(
                         429,
                         f"This request exceeds today’s AI limit for {target[scope]}. "
@@ -123,9 +143,13 @@ class Store:
                 docs[1]["usage"] = rows[1]["usage"]
             return docs, index
 
-        index = self._atomic(LIMITS, [key for key, *_ in limits], reserve)
+        keys = [key for key, *_ in limits]
         if meter:
-            meter.reservation = self, limits[1][0], index
+            index = budget.reserve(self, LIMITS, keys, reserve, DAILY_PAISE,
+                                   (midnight, math.ceil((midnight - now).total_seconds())))
+            meter.reservation = self, keys[1], index, (keys[0], *keys[3:]), paise
+        else:
+            self._atomic(LIMITS, keys, reserve)
 
     def _atomic(self, bucket, keys, fn, *, related=None, administrative=False):
         raise NotImplementedError
@@ -196,7 +220,8 @@ class SQLiteStore(Store):
                 "AND key>? AND key<'p' AND (expires IS NULL OR expires>?) ORDER BY key LIMIT ?",
                 (SHOPS, after, _now().timestamp(), limit),
             )
-            return [(row[0], self._document(row[1:])) for row in rows]
+            pairs = [(row[0], self._document(row[1:])) for row in rows]
+        return pairs
 
     def _atomic(self, bucket, keys, fn, *, related=None, administrative=False):
         with self._write() as db:
@@ -208,9 +233,14 @@ class SQLiteStore(Store):
                 ).fetchone()
                 return self._document(row)
 
-            changes, result = _changes(keys, fn, read, related, administrative)
+            if bucket == SHOPS:
+                changes, result = snapshot.transaction(_changes, keys, fn, read, related, administrative)
+            else:
+                changes, result = _changes(keys, fn, read, related, administrative)
             for key, old, doc in changes:
-                if old != doc:
+                if old and doc is None:
+                    db.execute("DELETE FROM records WHERE bucket=? AND key=?", (bucket, key))
+                elif old != doc:
                     expiry = doc["expiresAt"].timestamp() if "expiresAt" in doc else None
                     control = json.dumps(doc["control"]) if "control" in doc else None
                     db.execute(
@@ -249,23 +279,40 @@ class FirestoreStore(Store):
         def run(transaction):
             now = _now()
 
+            prefetched = {}
+            if bucket == LIMITS and len(keys) > 1:
+                refs = [collection.document(key) for key in keys]
+                prefetched = {
+                    doc.id: doc.to_dict() for doc in self.db.get_all(refs, transaction=transaction)
+                }
+
             def read(key):
-                row = collection.document(key).get(transaction=transaction).to_dict()
+                row = (prefetched[key] if key in prefetched else
+                       collection.document(key).get(transaction=transaction).to_dict())
                 # Firestore TTL deletion is asynchronous. Enforce expiry on access.
                 if row and "expiresAt" in row and row["expiresAt"] <= now:
                     return None
                 return row
 
-            changes, result = _changes(keys, fn, read, related, administrative)
+            if bucket == SHOPS:
+                changes, result = snapshot.transaction(_changes, keys, fn, read, related, administrative)
+            else:
+                changes, result = _changes(keys, fn, read, related, administrative)
             for key, old, doc in changes:
-                if old != doc:
+                if old and doc is None:
+                    transaction.delete(collection.document(key))
+                elif old != doc:
                     transaction.set(collection.document(key), doc)
             return result
 
         from google.api_core.exceptions import Aborted, DeadlineExceeded, ServiceUnavailable
 
-        lock = _SHOP_LOCKS[hash((bucket, keys[0])) % len(_SHOP_LOCKS)]
-        with lock:
+        # A grant and its later receipt can share an IP or account even when
+        # their first keys differ. Use a stable order to avoid lock upgrades.
+        stripes = {hash((bucket, key)) % len(_SHOP_LOCKS) for key in keys}
+        with ExitStack() as locks:
+            for stripe in sorted(stripes):
+                locks.enter_context(_SHOP_LOCKS[stripe])
             try:
                 return run(self.db.transaction())
             except (Aborted, DeadlineExceeded, ServiceUnavailable, ValueError) as exc:
