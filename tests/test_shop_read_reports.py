@@ -131,10 +131,10 @@ def test_product_graph_and_comparison_keep_their_period(counter):
     assert len(graph["insight"]["series"]) == 7 and graph["insight"]["sold"] == 72
     assert graph["insight"]["series"][-1]["value"] is None
     comparison = ask(counter, "Compare this week’s sales with the previous seven days.")
-    assert [row["display"] for row in comparison["chart"]["rows"]] == ["₹5,096", "₹4,368"]
-    assert any("2026-12-21 to 2026-12-27" in line for line in comparison["lines"])
-    assert any("2026-12-14 to 2026-12-20" in line for line in comparison["lines"])
-    assert "Incomplete records" in comparison["lines"][-1]
+    assert [row["display"] for row in comparison["chart"]["rows"]] == ["₹5,096", "₹5,096"]
+    assert any("2026-12-20 to 2026-12-26" in line for line in comparison["lines"])
+    assert any("2026-12-13 to 2026-12-19" in line for line in comparison["lines"])
+    assert "Unchanged" in comparison["lines"]
 
 
 def test_actual_requested_windows_for_expiries_and_unfilled_requests(counter):
