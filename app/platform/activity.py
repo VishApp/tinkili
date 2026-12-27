@@ -10,13 +10,14 @@ from contextvars import ContextVar
 from datetime import timedelta
 from uuid import uuid4
 
+from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from starlette.background import BackgroundTask
 
 from app.platform import store, usage
 
 COLLECTION = "tinkili_activity"
-WINDOW = timedelta(hours=24)
+RETENTION = timedelta(days=30)
 STAGES = {
     "/api/voice": "voice",
     "/api/plan": "plan",
@@ -87,6 +88,10 @@ def provider(paise):
 
 def measured(units, outcome, elapsed):
     if (event := ACTIVE.get()) is not None:
+        if "estimatedPaise" in event:
+            event["estimatedPaise"] = round(
+                event["estimatedPaise"] - outcome["reservedPaise"] + outcome["estimatedPaise"], 6
+            )
         # Both dictionaries are built by Meter from allowlisted metadata only.
         event.setdefault("providers", []).append({**units, **outcome, "ms": round(elapsed * 1000)})
 
@@ -129,7 +134,7 @@ async def monitor(request, call_next):
     if _endpoint(request, event) or receipts:
         finish(event, response.status_code, start)
         response.headers["X-Tinkili-Event"] = event["id"]
-        response.background = BackgroundTask(_complete, request.app.state.db, event, receipts)
+        await BackgroundTask(_complete, request.app.state.db, event, receipts)()
     return response
 
 
@@ -151,7 +156,7 @@ def _complete(db, event, receipts):
 
 def _write(db, event):
     try:
-        expiry = store._now() + WINDOW
+        expiry = store._now() + RETENTION
         if isinstance(db, store.SQLiteStore):
             with db._write() as conn:
                 conn.execute(
@@ -166,22 +171,54 @@ def _write(db, event):
         logging.warning("Studio activity write failed for event %s", event["id"])
 
 
-def recent(db, shop=None, *, requests=False):
+def recent(db, shop=None, *, requests=False, days=1, cursor=None, limit=200):
+    if days not in (1, 7, 30) or (cursor is not None and not re.fullmatch("[0-9a-f]{32}", cursor)):
+        raise HTTPException(422, "Choose a valid activity window or cursor.")
     field = "requestAt" if requests else "at"
-    cutoff = (store._now() - WINDOW).isoformat()
+    now = store._now()
+    cutoff = (now - timedelta(days=days)).isoformat()
+
+    def checked(row):
+        if (not row or row.get(field, "") <= cutoff or (shop and row.get("shop") != shop)
+                or ("expiresAt" in row and row["expiresAt"] <= now)):
+            raise HTTPException(409, "The activity page expired. Refresh the latest events.")
+        return row[field]
     if isinstance(db, store.SQLiteStore):
         query = f"SELECT content FROM records WHERE bucket=? AND json_extract(content,'$.{field}')>?"
-        params = [COLLECTION, cutoff]
+        query += " AND (expires IS NULL OR expires>?)"
+        params = [COLLECTION, cutoff, now.timestamp()]
         if shop:
             query += " AND json_extract(content,'$.shop')=?"
             params.append(shop)
-        query += f" ORDER BY json_extract(content,'$.{field}') DESC LIMIT 200"
         with closing(sqlite3.connect(db.path)) as conn:
-            return [json.loads(row[0]) for row in conn.execute(query, params)]
+            if cursor:
+                row = conn.execute("SELECT content FROM records WHERE bucket=? AND key=? "
+                                   "AND (expires IS NULL OR expires>?)",
+                                   (COLLECTION, cursor, now.timestamp())).fetchone()
+                before = checked(json.loads(row[0]) if row else None)
+                query += f" AND (json_extract(content,'$.{field}'),key)<(?,?)"
+                params.extend([before, cursor])
+            query += f" ORDER BY json_extract(content,'$.{field}') DESC,key DESC LIMIT ?"
+            return [json.loads(row[0]) for row in conn.execute(query, [*params, limit])]
     from google.cloud.firestore_v1.base_query import FieldFilter
 
     query = db.db.collection(COLLECTION).where(filter=FieldFilter(field, ">", cutoff))
     if shop:
         query = query.where(filter=FieldFilter("shop", "==", shop))
-    rows = query.order_by(field, direction="DESCENDING").limit(200).stream()
-    return [{k: v for k, v in doc.to_dict().items() if k != "expiresAt"} for doc in rows]
+    query = query.order_by(field, direction="DESCENDING")
+    if cursor:
+        doc = db.db.collection(COLLECTION).document(cursor).get()
+        checked(doc.to_dict())
+        query = query.start_after(doc)
+    results = []
+    while len(results) < limit:
+        count = limit - len(results)
+        page = list(query.limit(count).stream())
+        for doc in page:
+            row = doc.to_dict()
+            if "expiresAt" not in row or row.pop("expiresAt") > now:
+                results.append(row)
+        if len(page) < count:
+            break
+        query = query.start_after(page[-1])
+    return results
