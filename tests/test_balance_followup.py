@@ -351,3 +351,33 @@ def test_collective_balance_questions_are_not_account_names(shop, question, role
         assert answer["kind"] == "answer" and answer["context"]["scope"] == role
         assert "account" not in answer["context"]
         assert amount in answer["lines"][0]
+
+
+def test_only_a_reply_that_understood_nothing_keeps_the_conversation_subject(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.setenv("TINKILI_MODE", "local")
+    monkeypatch.setenv("TINKILI_DB", str(tmp_path / "subject.db"))
+    monkeypatch.setenv("TINKILI_INTERPRETER", "offline")
+    monkeypatch.setenv("SARVAM_API_KEY", "test-only")
+
+    def down(url, **kwargs):
+        raise httpx.ConnectError("offline", request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(sarvam.httpx, "post", down)
+    with TestClient(main.app) as client:
+
+        def send(text, ctx=None):
+            response = client.post(
+                "/api/plan", json={"text": text, "revision": 0, "lang": "en-IN", "context": ctx}
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        owed = send("Who owes me money?")["context"]
+        unclear = send("Who wants me the money?", owed)
+        assert unclear["kind"] == "clarify" and unclear["unresolved"] is True
+        assert send("Customers", owed)["context"]["scope"] == "customer"
+        moved = send("When did milk arrive?", owed)
+        assert moved["kind"] == "clarify" and "unresolved" not in moved
