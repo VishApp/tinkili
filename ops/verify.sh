@@ -21,7 +21,7 @@ cleanup(){
 trap cleanup EXIT
 port="${TINKILI_TEST_PORT:-18285}"
 base="http://127.0.0.1:$port"
-if curl -fsS "$base/healthz" >/dev/null 2>&1; then
+if curl -fsS "$base/api/health" >/dev/null 2>&1; then
   echo "Test port $port is in use. Set TINKILI_TEST_PORT." >&2
   exit 1
 fi
@@ -29,7 +29,7 @@ export TINKILI_DB="$tmp/qa.sqlite3"
 "$envdir/bin/python" -m uvicorn app.main:app --host 127.0.0.1 --port "$port" --no-proxy-headers --no-access-log &
 server=$!
 for _ in {1..50}; do
-  if curl -fsS "$base/healthz" >/dev/null 2>&1; then break; fi
+  if curl -fsS "$base/api/health" >/dev/null 2>&1; then break; fi
   sleep .2
 done
 kill -0 "$server"
@@ -41,7 +41,7 @@ server=""
 TINKILI_INTERPRETER=offline SARVAM_API_KEY=disabled-for-mic-tests "$envdir/bin/python" -m uvicorn app.main:app --host 127.0.0.1 --port "$port" --no-proxy-headers --no-access-log &
 server=$!
 for _ in {1..50}; do
-  if curl -fsS "$base/healthz" >/dev/null 2>&1; then break; fi
+  if curl -fsS "$base/api/health" >/dev/null 2>&1; then break; fi
   sleep .2
 done
 kill -0 "$server"
