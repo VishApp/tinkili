@@ -5,6 +5,7 @@ from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
 
+from app.platform import checks
 from app.shop.domain import count
 
 from . import (
@@ -526,6 +527,7 @@ def interpret(interpreter, shop, day, previous, db):
                 selected.extend([p for p in retrieval_candidates if p["id"] not in ids][:8])
 
         raw = planner.extract(data, i.key, i.charge, expand)
+    checks.proposal(raw)
     if raw.get("type") == "product" and not raw.get("item") and not b.guide:
         raw = evidence.new_fields(raw, text)
     kind = raw["type"]
