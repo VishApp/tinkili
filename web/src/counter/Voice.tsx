@@ -17,6 +17,7 @@ const copy: Record<string, { opening: string; sending: string; pause: string }> 
 type Props = {
   forget: () => void
   go: SwitchView
+  home: boolean
   blocked: boolean
   page: Screen
   turn: number
@@ -33,6 +34,7 @@ type Props = {
 export function Voice({
   forget,
   go,
+  home,
   blocked,
   page,
   turn,
@@ -176,6 +178,9 @@ export function Voice({
         </div>
       </div>
       <div className={'ask' + (showType ? ' typing' : '')}>
+        {home && !active && !showType && !transcribing && !busy && (
+          <h1 className="voice-greeting">{t('How can I help?')}</h1>
+        )}
         <div className="voice-rail">
           <button
             className={'speak ' + (active ? 'hear' : '')}
@@ -207,7 +212,7 @@ export function Voice({
               </button>
             </div>
           )}
-          {!active && (
+          {!active && !(home && showType) && (
             <button
               type="button"
               className="type-toggle"
@@ -220,6 +225,7 @@ export function Voice({
               }}
             >
               <Icon name="keyboard" size={22} />
+              {home && !showType && <span>{t('Or type here…')}</span>}
             </button>
           )}
         </div>
@@ -262,7 +268,7 @@ export function Voice({
           </button>
         </form>
       </div>
-      <div className="desktop-foot">
+      <div className="desktop-foot" hidden={home}>
         <span className="small">
           {t('Bill')} {draft.id}
         </span>
