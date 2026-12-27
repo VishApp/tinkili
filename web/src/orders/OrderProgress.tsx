@@ -46,15 +46,31 @@ function Timeline({ order: o }: { order: Order }) {
     </ol>
   )
 }
+function extraRefund(rows: NonNullable<Order['extraRefunds']>) {
+  if (rows.every((s) => s === 'processed')) return 'A second payment for this order was refunded.'
+  if (rows.includes('failed'))
+    return 'A second payment for this order could not be refunded. Check it in the Razorpay dashboard.'
+  return 'A second payment for this order is being refunded.'
+}
+
 function stage(order: Order, merchant: boolean) {
+  if (order.refundStatus === 'processed') return 'Your full refund was processed.'
+  if (order.refundStatus === 'failed')
+    return 'Refund failed. Contact the shop before placing another order.'
+  if (order.refundStatus === 'simulated')
+    return merchant
+      ? 'You cancelled this paid order and released its stock. The payment was simulated, so no money moved.'
+      : 'The shop cancelled this order. The payment was simulated, so no money moved.'
+  if (order.refundStatus) return 'Refund in progress. Keep this order on hold.'
   switch (order.status) {
     case 'requested':
       return merchant
         ? 'Accept this order to set the groceries aside.'
         : 'Waiting for the shop to confirm your items.'
     case 'accepted':
+      if (order.attemptFailed) return 'A payment attempt failed. Check payment before trying again.'
       if (order.paymentPending)
-        return 'If payment was interrupted, check its status first. Check again after the hold ends to release unpaid items.'
+        return 'If checkout closed, check payment or cancel. Unpaid items are released after the hold ends.'
       return merchant
         ? 'Waiting for the customer to pay.'
         : 'Pay to have your order packed for pickup.'
@@ -101,7 +117,7 @@ function OrderCard({
   const [expanded, expand] = useState(false)
   const details = useId()
   const [pin, setPin] = useState('')
-  const [cancel, ask] = useState(false)
+  const [cancel, ask] = useState<Step>()
   const { busy, submit, board } = control
   const next: { [key: string]: [Step, string] } = {
     requested: ['accept', 'Accept order'],
@@ -109,13 +125,26 @@ function OrderCard({
     packing: ['ready', 'Mark ready'],
     ready: ['complete', 'Complete pickup'],
   }
-  const step = next[o.status]
+  const step = o.refundStatus ? undefined : next[o.status]
+  const refundable = !merchant && o.status === 'paid' && o.paymentId && !o.refundStatus
+  const releasable =
+    merchant && ['paid', 'packing', 'ready'].includes(o.status) && !o.refundStatus
+  const cancellation = merchant
+    ? releasable
+      ? 'release'
+      : 'decline'
+    : refundable
+      ? 'refund'
+      : 'cancel'
   const canCancel = merchant
-    ? o.status === 'requested'
-    : !o.paymentPending && ['requested', 'accepted'].includes(o.status)
+    ? o.status === 'requested' || releasable
+    : refundable || ['requested', 'accepted'].includes(o.status)
+  const retry = merchant ? 'release' : 'refund'
+  const pendingRefund =
+    o.refundStatus && !['processed', 'simulated'].includes(o.refundStatus) && !terminal(o)
   const locked = Boolean(o.lockUntil && Date.parse(o.lockUntil) > Date.now())
   const action = (type: Step) => {
-    ask(false)
+    ask(undefined)
     void submit(type, o, type === 'complete' ? { pin } : undefined)
     setPin('')
   }
@@ -136,19 +165,43 @@ function OrderCard({
         <span className={'order-mark' + (positive ? ' success' : done ? ' closed' : '')}>
           <Icon name={marker} size={18} weight={2.3} />
         </span>
-        <span className="order-title" aria-live="polite">{t(statuses[o.status])}</span>
+        <span className="order-title" aria-live="polite">
+          {t(
+            o.refundStatus === 'processed'
+              ? 'Refunded'
+              : o.refundStatus === 'simulated'
+                ? statuses[o.status]
+                : o.refundStatus === 'failed'
+                ? 'Refund failed'
+                : o.refundStatus
+                  ? 'Refund pending'
+                  : statuses[o.status],
+          )}
+        </span>
         <bdi className="order-total">{money(o.total)}</bdi>
         <span className="order-preview">
-          <b>{count} {t(count === 1 ? 'item' : 'items')}</b>
-          <span>{o.items.slice(0, 2).map((x) => t(x.name)).join(', ')}</span>
+          <b>
+            {count} {t(count === 1 ? 'item' : 'items')}
+          </b>
+          <span>
+            {o.items
+              .slice(0, 2)
+              .map((x) => t(x.name))
+              .join(', ')}
+          </span>
           {o.items.length > 2 && <bdi>+{o.items.length - 2}</bdi>}
         </span>
         <span className="order-meta">
           <bdi>{subtitle}</bdi> · <bdi>{shortCode(o)}</bdi> ·{' '}
-          <time dateTime={o.createdAt}>{placedDate.format(new Date(o.createdAt))}, {time(o.createdAt)}</time>
+          <time dateTime={o.createdAt}>
+            {placedDate.format(new Date(o.createdAt))}, {time(o.createdAt)}
+          </time>
         </span>
         <Icon name="down" size={19} />
       </button>
+      {o.extraRefunds?.length ? (
+        <p className="order-explanation">{t(extraRefund(o.extraRefunds))}</p>
+      ) : null}
       {!done && (
         <p className="order-explanation">
           {t(stage(o, merchant))}{' '}
@@ -215,15 +268,24 @@ function OrderCard({
         </>
       )}
       <div className="order-steps">
-        {cancel && canCancel ? (
+        {cancel === cancellation && canCancel ? (
           <>
-            <p>Are you sure you want to {merchant ? 'decline' : 'cancel'} the order?</p>
+            <p>
+              {refundable
+                ? `Cancel and refund ${money(o.total)} to your original payment method?`
+                : releasable
+                  ? `Cancel this paid order and refund ${money(o.total)}? Its stock is released.`
+                  : merchant
+                  ? 'Decline this order?'
+                  : 'Cancel this order?'}
+            </p>
             <div className="row">
-              <button className="alt" onClick={() => ask(false)}>
+              <button className="alt" onClick={() => ask(undefined)}>
                 Keep order
               </button>
-              <button className="action" onClick={() => action(merchant ? 'decline' : 'cancel')}>
-                Yes, {merchant ? 'decline' : 'cancel'}
+              <button className="action" disabled={busy} onClick={() => action(cancellation)}>
+                Yes,{' '}
+                {releasable || refundable ? 'cancel and refund' : merchant ? 'decline' : 'cancel'}
               </button>
             </div>
           </>
@@ -236,6 +298,11 @@ function OrderCard({
                 onClick={() => action(step[0])}
               >
                 {t(step[1])} <Icon name="arr" size={18} />
+              </button>
+            )}
+            {pendingRefund && (
+              <button className="alt" disabled={busy} onClick={() => action(retry)}>
+                {t('Check refund')}
               </button>
             )}
             {o.paymentPending && (
@@ -267,8 +334,14 @@ function OrderCard({
               </>
             )}
             {canCancel && (
-              <button className="link" disabled={busy} onClick={() => ask(true)}>
-                {t(merchant ? 'Decline order' : 'Cancel order')}
+              <button className="link" disabled={busy} onClick={() => ask(cancellation)}>
+                {t(
+                  releasable || refundable
+                    ? 'Cancel and refund'
+                    : merchant
+                      ? 'Decline order'
+                      : 'Cancel order',
+                )}
               </button>
             )}
           </>
@@ -300,7 +373,7 @@ export function OrderList({
           {t('Refresh')}
         </button>
       </div>
-      {merchant && <Invite />}
+      {merchant && board && <Invite storeName={board.storeName} />}
       {groups.All.length > 0 && (
         <div className="order-filters" role="group" aria-label={t('Orders')}>
           {(['All', 'Active', 'Past'] as const).map((key) => (
