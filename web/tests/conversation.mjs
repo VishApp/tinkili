@@ -151,6 +151,8 @@ try {
   assert.match(plans[5].lines.join(' '), /Asha.*₹140/)
   assert.equal(plans[6].title, 'Due date')
   assert.equal(plans[7].kind, 'clarify')
+  assert.equal(plans[7].unresolved, true)
+  assert.deepEqual(inputs[8].context, inputs[7].context, 'An unresolved question must keep the subject for its answer')
   assert.equal(plans[8].context.scope, 'customer')
   assert.equal(plans[9].kind, 'answer')
   assert.equal(plans[9].tab, 'stock')
@@ -202,6 +204,7 @@ try {
   }
   assert.equal((await speak('When did milk arrive?')).kind, 'clarify')
   assert.equal((await speak('Was milk delivered?')).kind, 'clarify')
+  assert.equal(plans.at(-2).unresolved, undefined)
   assert.equal(inputs.at(-1).context, undefined, 'A failed topic change must drop stale reports')
   assert.equal(inputs.at(-1).history, undefined)
   const guide = await speak('Received milk')
