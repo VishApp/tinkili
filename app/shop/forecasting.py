@@ -51,14 +51,14 @@ def _errors(series, indices, method, window):
         yield abs(series[i] - forecast)
 
 
-def fit(series, span):
+def fit(series, span, *, lead=0):
     """Use up to 30 calendar slots, oldest first. Last seven dates only score the fitted model."""
     window = 7 if span == 2 else 30
     recent = [x for x in series[-window:] if x is not None]
     if not recent:
         return Estimate(0, 0, None, "none")
     days, sold = len(recent), sum(recent)
-    baseline = (span * sold + days - 1) // days
+    baseline = ceil(round(span * sold / days, 10))
     split = len(series) - 7
     train = [x for x in series[:split] if x is not None]
     holdout = [
@@ -88,7 +88,7 @@ def fit(series, span):
     if score >= 0.95 * simple or wins <= checks // 2:
         return Estimate(days, sold, baseline, "average", checks, round(simple, 2), round(simple, 2))
 
-    projected = fsum(_predict(series, method, i) for i in range(span))
+    projected = fsum(_predict(series, method, i + lead) for i in range(span))
     return Estimate(
         len(history),
         sum(history),
