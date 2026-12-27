@@ -2,6 +2,7 @@
 
 import re
 
+from app.platform import checks
 from app.reports.periods import period_for
 
 from .metrics import EVENTS
@@ -91,10 +92,10 @@ def select(text, prior=None):
     if not follow and (not re.search(_ORDER, text) or re.search(_RESTOCK, text)):
         return None
     if _unsupported(text):
-        return {"type": "clarify", "message": GUIDE}
+        return checks.clarification(GUIDE)
     topic = _topic(text) or (prior.kind if follow else None)
     if not topic:
-        return {"type": "clarify", "message": GUIDE}
+        return checks.clarification(GUIDE)
     yesterday = re.search(_YESTERDAY, text)
     period = period_for(re.sub(_YESTERDAY, "", text))
     if (
