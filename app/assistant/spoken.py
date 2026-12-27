@@ -43,11 +43,6 @@ def _readable(plan):
     if plan.get("tab") == "credit":
         return []
     if plan["kind"] == "answer":
-        insight = plan.get("insight", {}).get("kind")
-        if plan.get("context", {}).get("kind") in {"items_sold", "top", "slow", "unsold", "profit"}:
-            return [plan["title"], *plan["lines"][:4]]
-        if insight in {"sales", "restock"} or plan.get("tab") == "stock":
-            return [plan["title"], *plan["lines"][:2]]
         return [plan["title"], *plan["lines"]]
     if plan["kind"] != "review":
         return []
@@ -78,6 +73,15 @@ def _readable(plan):
     return rows
 
 
+def _say(line, code):
+    line = line if line.endswith((".", "?", "!", "।")) else line + "."
+    return (
+        line.replace(" · ", ", ")
+        .replace(" × ", " ")
+        .replace(" → ", " to " if code == "en-IN" else ", ")
+    )
+
+
 def offer(plan, lang, user, key):
     private_prompt = (
         plan["kind"] == "clarify" and plan.get("tab") == "credit"
@@ -96,16 +100,16 @@ def offer(plan, lang, user, key):
     if not rows:
         return plan
     if code == "en-IN" and plan.get("insight", {}).get("kind") == "units":
-        text = spoken_units(plan["insight"])
+        text = _say(spoken_units(plan["insight"]), code)
     else:
-        text = " ".join(
-            line if line.endswith((".", "?", "!", "।")) else line + "." for line in rows
-        )
-    text = (
-        text.replace(" · ", ", ")
-        .replace(" × ", " ")
-        .replace(" → ", " to " if code == "en-IN" else ", ")
-    )
+        # Speak every line that fits. A reply too long to read aloud keeps its first lines
+        # and, in English, says the rest is on screen.
+        sentences = [_say(line, code) for line in rows]
+        more = " The rest is on screen." if code == "en-IN" else ""
+        text = " ".join(sentences)
+        while len(sentences) > 2 and len(text) > _LIMIT:
+            sentences.pop()
+            text = " ".join(sentences) + more
     if not sarvam.matches_script(text, code):
         return plan
     if len(text) > _LIMIT:
