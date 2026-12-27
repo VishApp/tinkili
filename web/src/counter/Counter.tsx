@@ -3,7 +3,7 @@ import { type SwitchView } from '../Storefront'
 import { ProductPhoto } from '../shared/ProductPhoto'
 import { OrderList } from '../orders/OrderProgress'
 import { useOrders } from '../orders/orders'
-import { locales } from '../shared/languages'
+import { locales, tabLabels } from '../shared/languages'
 import { useSettings } from '../shared/Preferences'
 import type { SpeechInput } from '../shared/deviceSpeech'
 import { replyCode } from '../shared/LanguagePicker'
@@ -42,13 +42,14 @@ import { Spoken } from './Spoken'
 import { ReportChart, RememberReport } from './ReportTools'
 import { InventoryTable, ReportVisual } from './ReportVisual'
 import { Bill, Waiting } from './Bills'
-import { Home, Inventory, type InventoryRoute } from './Inventory'
+import { Inventory, type InventoryRoute } from './Inventory'
 import { Credit, Reports, History } from './Records'
+import { NavLabel } from './NavLabel'
 
-const tabs: [Tab, SymbolName, string][] = [
+const tabs: [Exclude<Tab, 'credit'> | 'home', SymbolName, string][] = [
+  ['home', 'home', 'Home'],
   ['bill', 'receipt', 'Bill'],
   ['stock', 'box', 'Stock'],
-  ['credit', 'book', 'Credit'],
   ['today', 'chart', 'Today'],
 ]
 function section(page: Screen): Tab | undefined {
@@ -91,7 +92,7 @@ function panel(route: InventoryRoute) {
     case 'today':
       return <Reports route={route} />
     default:
-      return <Home />
+      return null
   }
 }
 function afterSave(route: InventoryRoute, action?: Action): InventoryRoute {
@@ -197,7 +198,7 @@ export function Counter({
     const value = result.context ?? result.insight
     if (result.saved || result.action || result.token || result.cancelled) return forget()
     if (!value || !('period' in value)) {
-      if (result.kind === 'clarify') forget()
+      if (result.kind === 'clarify' && !result.unresolved) forget()
       return
     }
     const reference = Object.fromEntries(Object.entries(value).filter(([k]) =>
@@ -556,6 +557,8 @@ export function Counter({
     account: (login: boolean) => account(login).catch(problem),
   }
   const isHome = !result && page === 'home'
+  const currentSection = section(page)
+  const selectedTab = currentSection === 'credit' ? 'today' : currentSection ?? page
   const isReview = result?.kind === 'review'
   const editor = result?.editText ?? draft.text
   const singleBalance = result?.context?.kind === 'credit' && result.context.account &&
@@ -580,6 +583,7 @@ export function Counter({
       >
         <Voice
           go={go}
+          home={isHome}
           blocked={retry}
           forget={() => transcription.current?.abort()}
           page={page}
@@ -680,7 +684,7 @@ export function Counter({
           )}
           <div
             className="stack content"
-            hidden={Boolean(result) || (page === 'today' && (busy || transcribing === draft.id))}
+            hidden={page === 'home' || Boolean(result) || (page === 'today' && (busy || transcribing === draft.id))}
             key={page + '-' + (route.id ?? '') + JSON.stringify(route.product ?? route.received ?? null)}
           >
             {page === 'discard' ? (
@@ -957,14 +961,16 @@ export function Counter({
           {tabs.map(([id, icon, text]) => (
             <button
               key={id}
-              aria-current={section(page) === id ? 'page' : undefined}
+              aria-label={t(text)}
+              aria-describedby={id === 'bill' && count ? 'open-bill-count' : undefined}
+              aria-current={selectedTab === id ? 'page' : undefined}
               onClick={() => open(id, undefined, undefined, true)}
             >
               <span className="navmark">
                 <Icon name={icon} size={23} />
-                {id === 'bill' && count > 0 && <b>{count}</b>}
+                {id === 'bill' && count > 0 && <b id="open-bill-count">{count}</b>}
               </span>
-              {t(text)}
+              <NavLabel>{t(text)}</NavLabel>
             </button>
           ))}
           <button
@@ -985,7 +991,7 @@ export function Counter({
                 </b>
               )}
             </span>
-            {t('Orders')}
+            <NavLabel>{tabLabels[locale.id]?.Orders ?? t('Orders')}</NavLabel>
           </button>
         </nav>
       </div>
