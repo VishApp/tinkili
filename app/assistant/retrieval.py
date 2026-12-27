@@ -1,4 +1,4 @@
-"""Each turn uses a private sqlite-vec index rebuilt from current, authorized data."""
+"""Query a private catalogue snapshot. Fit transient centroids only to approved operations."""
 
 import base64
 import sqlite3
@@ -11,7 +11,7 @@ import sqlite_vec
 
 from app.shop import graph
 
-from . import encoder, patterns, semantics
+from . import catalogue_index, encoder, patterns
 
 LIMIT = 24
 TTL = 30 * 86400
@@ -82,25 +82,17 @@ def predict(model, vector):
     return {"intent": labels[best[0][0]], "similarity": round(best[0][1], 3)}
 
 
-def shortlist(text, products, vector=None):
-    if vector is None:
-        vector = encoder.embed(text)
-    embeddings = [
-        encoder.embed(p["name"] + " " + " ".join(p.get("aliases", [])[:3]), catalogue=True)
-        for p in products
-    ]
-    hits = neighbors(vector, embeddings, 12)
-    ranked = [products[i] for i, _ in hits]
-    lexical = semantics.candidates(text, products)
-    return list({p["id"]: p for p in [*lexical[:2], *ranked, *lexical]}.values())[:32]
+def shortlist(text, products, vector=None, owner="public"):
+    hits = catalogue_index.search(vector, products, 32, owner, text=text)
+    return [products[i] for i in hits]
 
 
 def retrieve(text, products, shop, owner):
     vector = encoder.embed(text)
-    items = shortlist(text, products, vector)
+    items = shortlist(text, products, vector, owner)
     selected = {p["id"]: p for p in products}
     # Use relationships for local expansion. No private transaction counts go to the provider.
-    edges = graph.subgraph(shop, selected)
+    edges = graph.subgraph(shop, {p["id"] for p in items[:3]}, expand=True)
     linked = [
         selected[k]
         for p in items[:3]
