@@ -68,3 +68,18 @@
 .tk-invite {
   width: 100%;
 }
+.tk-public-name {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  margin: 12px 0;
+}
+.tk-public-name input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+}
