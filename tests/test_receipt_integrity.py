@@ -206,3 +206,37 @@ def test_online_pack_followup_keeps_expiry_and_requires_real_quantity(catalog):
         turn._receive(
             dict(raw, qty=10), catalog, "Received eggs, expiry 10 days from now", DAY, None
         )
+
+
+@pytest.mark.parametrize(
+    ("text", "raw", "expected"),
+    [
+        ("Add some ochre 250 ml", {"item": "Ochre paint 250ml"}, {"item": "ochre"}),
+        ("4 tins of ochre 250 ml came", {"item": "Ochre paint 250ml", "qty": 4}, {"item": "ochre", "qty": 4}),
+        ("250 ml ochre 3 tins received", {"item": "Ochre paint 250ml", "qty": 3}, {"item": "ochre", "qty": 3}),
+        ("received 2 kg flour", {"item": "Flour", "qty": 2, "unit": "kg"}, {"item": "flour", "qty": 2}),
+    ],
+)
+def test_a_pack_size_said_with_the_product_is_not_a_quantity(monkeypatch, text, raw, expected):
+    from app.assistant import turn
+
+    monkeypatch.setattr(language, "_today", lambda: date.fromisoformat(DAY))
+    cat = language.Catalog(
+        [
+            dict(id="ochre", name="Ochre paint 250ml", unit="tin", aliases=["ochre"]),
+            dict(id="flour", name="Flour", unit="kg", aliases=[]),
+        ],
+        [],
+    )
+    action = turn._receive({"type": "receive", **raw}, cat, text, DAY, None)
+    assert action == {"type": "receive", **expected}
+
+
+def test_a_different_pack_size_is_never_mapped_to_the_stocked_pack(monkeypatch):
+    from app.assistant import turn
+
+    monkeypatch.setattr(language, "_today", lambda: date.fromisoformat(DAY))
+    cat = language.Catalog([dict(id="ochre", name="Ochre paint 250ml", unit="tin", aliases=["ochre"])], [])
+    raw = {"type": "receive", "item": "Ochre paint 250ml", "qty": 1, "unit": "litre"}
+    with pytest.raises(ValueError, match="stocks Ochre paint 250ml, not a 1l pack"):
+        turn._receive(raw, cat, "add matt ochre 1 litre to stock", DAY, None)
