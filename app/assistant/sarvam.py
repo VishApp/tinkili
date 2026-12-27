@@ -1,10 +1,15 @@
 """Sarvam API transport, usage accounting, speech recognition and translation."""
 
 import math
+import random
 import re
 import struct
+import threading
+import time
 import unicodedata
 from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 import httpx
 
@@ -45,27 +50,80 @@ def matches_script(text, lang):
     )
 
 
+_BUSY = "Sarvam is busy. Please try again in a moment."
+_TRANSIENT = {429, 502, 503, 504}
+_breakers = {}
+_breaker_lock = threading.Lock()
+
+
+def _backoff(response):
+    delay = random.uniform(0.2, 0.6)
+    header = response.headers.get("Retry-After")
+    if not header:
+        return delay
+    try:
+        seconds = float(header)
+    except ValueError:
+        try:
+            seconds = (parsedate_to_datetime(header) - datetime.now(UTC)).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            return delay
+    return max(delay, seconds) if math.isfinite(seconds) else delay
+
+
+def _circuit(path, delay):
+    with _breaker_lock:
+        failures, _ = _breakers.get(path, (0, 0))
+        failures += 1
+        wait = min(delay, 120) if delay > 2 else 0
+        if failures >= 4:
+            wait = max(wait, 5)
+        _breakers[path] = (failures, time.monotonic() + wait)
+
+
 def post(path: str, key: str, charge: Charge, paise: int, **kwargs) -> dict:
     if not key:
         raise ValueError(_OFFLINE)
-    with usage.measure(path, kwargs) as meter:
-        charge(paise)
-        activity.provider(paise)
-        try:
-            response = httpx.post(
-                "https://api.sarvam.ai/" + path,
-                headers={"api-subscription-key": key},
-                timeout=20,
-                **kwargs,
-            )
-            response.raise_for_status()
-            data = response.json()
-            if isinstance(data, dict):
-                meter.success(data)
-                return data
-        except (httpx.HTTPError, ValueError, UnicodeError):
-            pass
-        raise ValueError(_OFFLINE)
+    for attempt in (1, 2):
+        with _breaker_lock:
+            if time.monotonic() < _breakers.get(path, (0, 0))[1]:
+                raise ValueError(_BUSY)
+        with usage.measure(path, kwargs) as meter:
+            charge(paise)
+            activity.provider(paise)
+            meter.outcome["attempt"] = attempt
+            try:
+                response = httpx.post(
+                    "https://api.sarvam.ai/" + path,
+                    headers={"api-subscription-key": key},
+                    timeout=20,
+                    **kwargs,
+                )
+                meter.outcome["httpStatus"] = response.status_code
+                if response.status_code in _TRANSIENT:
+                    delay = _backoff(response)
+                    meter.outcome["reason"] = "throttled" if response.status_code == 429 else "busy"
+                    _circuit(path, delay)
+                else:
+                    response.raise_for_status()
+                    data = response.json()
+                    if not isinstance(data, dict):
+                        raise ValueError
+                    with _breaker_lock:
+                        _breakers.pop(path, None)
+                    meter.success(data)
+                    return data
+            except httpx.TimeoutException:
+                meter.outcome["reason"] = "timeout"
+                _circuit(path, 0)
+                raise ValueError(_OFFLINE) from None
+            except (httpx.HTTPError, ValueError) as exc:
+                meter.outcome["reason"] = "http" if isinstance(exc, httpx.HTTPError) else "invalid_response"
+                raise ValueError(_OFFLINE) from None
+        if attempt == 2 or delay > 2:
+            break
+        time.sleep(delay)
+    raise ValueError(_BUSY)
 
 
 def validate_wav(audio: bytes) -> tuple[bytes, int]:
