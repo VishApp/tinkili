@@ -87,7 +87,7 @@ def _interpret(body, request, user, products, rules, refs=None):
 
 
 @router.post("/api/basket")
-def basket(body: Entry, request: Request, user: access.User):
+def basket(body: Entry, request: Request, user: access.Buyer):
     def catalogue(s, now):
         access.check_revision(s, body, initial_read=True)
         products = [
