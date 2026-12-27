@@ -5,6 +5,12 @@ export type Call = {
   model: string
   status: 'failed' | 'success'
   ms: number
+  attempt?: number
+  httpStatus?: number
+  reason?: string
+  cachedTokens?: number
+  estimatedPaise?: number
+  pricingBasis?: string
   audioSeconds?: number
   characters?: number
   inputTokens?: number
@@ -55,6 +61,13 @@ export function ProviderDetails({ calls }: { calls?: Call[] }) {
           <strong>{call.model}</strong>
           <span className={call.status === 'failed' ? 'bad' : 'good'}>{call.status}</span>
           <span>{duration(call.ms)}</span>
+          {call.attempt && <span>Attempt {call.attempt}</span>}
+          {call.httpStatus && <span>HTTP {call.httpStatus}</span>}
+          {call.reason && <span>{call.reason.replaceAll('_', ' ')}</span>}
+          {call.estimatedPaise !== undefined && (
+            <span>₹{(call.estimatedPaise / 100).toFixed(4)} · {call.pricingBasis?.replaceAll('_', ' ')}</span>
+          )}
+          {!!call.cachedTokens && <span>{call.cachedTokens} cached tokens</span>}
           {call.inputTokens !== undefined && (
             <span>
               {call.inputTokens} in / {call.outputTokens} out · reported tokens
@@ -98,7 +111,7 @@ export function ApiHealth({
       <section className="panel snapshot">
         <div className="title">
           <h2>Request sample</h2>
-          <span>Latest {rows.length} shop-authorized requests · Past 24 hours</span>
+          <span>{rows.length} shop-authorized requests on this page</span>
         </div>
         <div className="metrics">
           <div>
