@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+import { existsSync } from 'node:fs'
+import { locales } from '../src/shared/languages.ts'
+const [base, dir] = process.argv.slice(2)
+assert(['localhost','127.0.0.1','[::1]'].includes(new URL(base).hostname))
+const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : {channel:'chrome'})
+try {
+  const page = await browser.newPage({colorScheme:'dark',viewport:{width:390,height:844}})
+  page.setDefaultTimeout(5000)
+  const errors = [], writes = []
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('request',r=>{if (/\/api\/(voice|confirm)/.test(r.url())) writes.push(r.url())})
+  const paid = []
+  page.on('request',r=>{if (/\/api\/(plan|voice|listen|translate)\b/.test(r.url())) paid.push(new URL(r.url()).pathname)})
+  const nav = page.locator('.nav')
+  const active = nav.locator('[aria-current]')
+  const button = name => page.getByRole('button',{name,exact:true})
+  const tab = name => nav.getByRole('button',{name,exact:true}).click()
+  const shot = async name => {if (dir) await page.screenshot({path:dir+'/'+name+'.png'})}
+  await page.goto(base+'/#shopkeeper')
+  await page.locator('.welcome .speak').waitFor()
+  assert.equal(await active.innerText(), 'Home')
+  assert.deepEqual(await nav.locator('button').allInnerTexts(),['Home','Bill','Stock','Today','Orders'])
+  assert.equal(await page.locator('.work').innerText(),'')
+  assert.equal(await page.locator('.speak').count(),1)
+  for (const [width,height] of [[390,844],[320,568],[360,740],[768,1024],[1280,800],[390,392]]) {
+    await page.setViewportSize({width,height})
+    const dims = await page.evaluate(()=>{
+      const rect=s=>document.querySelector(s).getBoundingClientRect()
+      const pane=document.querySelector('.voice-pane')
+      return {width:innerWidth, mic:rect('.orb').width, nav:rect('.nav').bottom,
+        overflow:pane.scrollWidth>pane.clientWidth+1||pane.scrollHeight>pane.clientHeight+1,
+        overlap:rect('.type-toggle').bottom>rect('.nav').top+1||rect('.orb').bottom>rect('.speak-label').top+1 && innerHeight>450}
+    })
+    console.log(dims)
+    await shot('home-'+width+'x'+height)
+    assert(dims.nav<=height+1 && !dims.overflow && !dims.overlap)
+    if (height>600) assert(dims.mic>=108)
+  }
+  await page.setViewportSize({width:390,height:844})
+  await page.emulateMedia({colorScheme:'light', reducedMotion:'reduce'})
+  await shot('light')
+  assert.equal(await page.locator('.orb').evaluate(e=>getComputedStyle(e,'::before').animationName),'none')
+  await page.emulateMedia({colorScheme:'dark', reducedMotion:'no-preference'})
+  await button('Language settings').click()
+  await button('Display language: Malayalam').click()
+  await page.getByRole('dialog').getByRole('button',{name:'Done',exact:true}).click()
+  await button('തൊട്ടു പറയൂ').waitFor()
+  await shot('malayalam')
+  await page.locator('.voice-pane .tk-language-trigger').click()
+  await button('Display language: English').click()
+  await page.getByRole('dialog').getByRole('button',{name:'Done',exact:true}).click()
+  assert.deepEqual(paid,[],'Opening Home, resizing and changing language must not call the assistant')
+  await page.locator('.type-toggle').click()
+  const field=page.locator('input[name=message]')
+  await field.fill('What are today’s sales?')
+  await field.press('Enter')
+  await page.locator('main .review-line').first().waitFor()
+  assert.equal(await active.innerText(),'Home')
+  await shot('answer')
+  await tab('Home')
+  await tab('Bill')
+  await page.waitForFunction(() => performance.getEntriesByType('resource').some(r=>r.name.endsWith('/pickup-groceries.webp')))
+  await shot('bill')
+  await button('Add Bread').click()
+  await tab('Home')
+  await page.reload()
+  await page.locator('.welcome .speak').waitFor()
+  assert.equal(await nav.locator('.navmark b').first().innerText(),'1')
+  await tab('Bill')
+  await page.getByLabel('Bread quantity').waitFor()
+  await tab('Today')
+  await shot('today')
+  await page.locator('main').getByRole('button',{name:'Credit',exact:true}).click()
+  await button('To collect').waitFor()
+  assert.equal(await active.innerText(),'Today')
+  await shot('credit')
+  await tab('Stock')
+  await button('New item').waitFor()
+  await shot('stock')
+  await tab('Orders')
+  await page.getByText('Pickup orders',{exact:true}).waitFor()
+  await page.reload()
+  await page.getByText('Pickup orders',{exact:true}).waitFor()
+  await tab('Home')
+  await page.locator('.welcome .speak').waitFor()
+  await page.setViewportSize({width:320,height:568})
+  for (const id of Object.keys(locales)) {
+    await page.evaluate(id=>localStorage.setItem('tinkili-display',id),id)
+    await page.reload()
+    await page.locator('.welcome .speak').waitFor()
+    await page.evaluate(()=>document.fonts.ready)
+    const tight = await nav.locator('.navlabel').evaluateAll(labels=>labels.filter(l=>{
+      const range = document.createRange(); range.selectNodeContents(l)
+      const rows = new Set([...range.getClientRects()].map(r=>Math.round(r.top))).size
+      return rows>1 || l.scrollWidth>l.clientWidth+1 || parseFloat(getComputedStyle(l).fontSize)<11
+    }).map(l=>l.textContent))
+    assert.deepEqual(tight,[],id+' tab labels must stay on one readable line')
+  }
+  await page.evaluate(()=>localStorage.setItem('tinkili-display','en'))
+  assert.deepEqual(errors,[])
+  assert.deepEqual(writes,[])
+  console.log('PASS Home, language, typed report, draft across reload, manual navigation, Orders deep link, no voice or confirmation requests')
+} finally { await browser.close() }
