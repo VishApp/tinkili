@@ -19,7 +19,8 @@ def shopper(tmp_path, monkeypatch):
         yield client
 
 
-def test_questions_merchant_actions_and_unsafe_changes_never_reach_basket_or_ai(shopper):
+@pytest.mark.parametrize("endpoint, extra", [("basket", {"revision": 0}), ("stores/list", {})])
+def test_questions_merchant_actions_and_unsafe_changes_never_reach_basket_or_ai(shopper, endpoint, extra):
     before = shopper.get("/api/stores").raise_for_status().json()
     for text in (
         "Sold 2 milk",
@@ -56,9 +57,8 @@ def test_questions_merchant_actions_and_unsafe_changes_never_reach_basket_or_ai(
         "2 பால் கிடைக்குமா",
         "2 ಹಾಲು ಬೇಡ",
     ):
-        for endpoint, extra in (("basket", {"revision": 0}), ("stores/list", {})):
-            response = shopper.post("/api/" + endpoint, json=dict(lang="en-IN", text=text, **extra))
-            assert response.status_code == 422, (text, endpoint, response.text)
+        response = shopper.post("/api/" + endpoint, json=dict(lang="en-IN", text=text, **extra))
+        assert response.status_code == 422, (text, endpoint, response.text)
     assert shopper.get("/api/stores").json() == before
     assert shopper.get("/api/orders").json()["orders"] == []
 
