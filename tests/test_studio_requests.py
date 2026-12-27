@@ -101,12 +101,12 @@ def test_real_meter_reports_received_tokens_separately_from_estimates_and_http_e
 
     monkeypatch.setattr(sarvam.httpx, "post", provider)
     body = dict(lang="en-IN", revision=0, text="Please pop 2 bread into my basket")
-    assert buyer.post("/api/basket", json=body).status_code == 422
     buyer.post("/api/basket", json=body).raise_for_status()
     buyer.get("/api/stores").raise_for_status()
     rows = admin.get(ROUTE).json()["requests"]
-    assert [r["calls"] for r in rows] == [0, 1, 1]
-    success, failed = [r["providers"][0] for r in rows[1:]]
+    assert [r["calls"] for r in rows] == [0, 2]
+    failed, success = rows[1]["providers"]
+    assert failed["httpStatus"] == 503 and success["attempt"] == 2
     assert success["status"] == "success" and success["model"] == "sarvam-105b"
     assert (success["inputTokens"], success["outputTokens"]) == (123, 17)
     assert failed["status"] == "failed" and "inputTokens" not in failed
@@ -115,7 +115,7 @@ def test_real_meter_reports_received_tokens_separately_from_estimates_and_http_e
     assert "ignore-the-payload" not in json.dumps(rows) and "bread" not in json.dumps(rows)
     agent = admin.get("/api/studio/activity").json()["events"]
     assert [r["id"] for r in agent] == [r["id"] for r in rows[1:]]
-    assert agent[0]["providers"] == [success]
+    assert agent[0]["providers"] == [failed, success]
     usage = admin.get("/api/studio/usage").json()["totals"]
     assert usage["inputTokens"] == 123 and usage["calls"] == 2 and usage["failed"] == 1
 
@@ -199,3 +199,38 @@ def test_signed_gateway_routes_match_private_studio():
     assert WRITABLE == paths("POST")
     assert READ_ONLY == paths("GET") - WRITABLE
     assert not READ_ONLY & WRITABLE
+
+
+def test_studio_multi_page_archive_tied_timestamps_and_expiration(clients, monkeypatch):
+    _, admin = clients
+    admin.headers["X-Tinkili-Operator"] = "operator"
+    now = store._now()
+    monkeypatch.setattr(store, "_now", lambda: now)
+    for n in range(202):
+        activity._write(main.app.state.db, dict(id=f"{n:032x}", requestAt=now.isoformat()))
+    now += timedelta(days=2)
+    assert admin.get(ROUTE).json()["requests"] == []
+    first = admin.get(ROUTE, params={"days": 7}).json()
+    second = admin.get(ROUTE, params={"days": 7, "cursor": first["nextCursor"]}).json()
+    assert len(first["requests"]) == 200 and len(second["requests"]) == 2
+    assert len({r["id"] for r in first["requests"] + second["requests"]}) == 202
+    assert second["nextCursor"] is None
+    assert admin.get(ROUTE, params={"days": 31}).status_code == 422
+    now += timedelta(days=29)
+    assert admin.get(ROUTE, params={"days": 30}).json()["requests"] == []
+
+
+def test_requests_without_ai_are_limited_before_processing(clients, monkeypatch):
+    from app.platform import throttle
+
+    buyer, admin = clients
+    buyer.get("/api/shop").raise_for_status()
+    monkeypatch.setattr(throttle, "PER_MINUTE", (2, 10))
+    admin.headers["X-Tinkili-Operator"] = "operator"
+    for _ in range(2):
+        assert buyer.post("/api/basket", json={}).status_code == 422
+    blocked = buyer.post("/api/plan", json={"revision": 0, "text": "stock"})
+    assert blocked.status_code == 429
+    assert blocked.headers["X-Tinkili-Rate-Limit"] == "account"
+    assert admin.get(ROUTE).json()["requests"][0]["outcome"] == "limited"
+    assert admin.get("/api/studio/usage").json()["totals"]["calls"] == 0
