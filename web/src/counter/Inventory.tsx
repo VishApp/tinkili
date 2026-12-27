@@ -64,6 +64,10 @@ export function Suggest({ item }: { item: Product }) {
 export function Home() {
   const { shop, draft, open, nextCustomer } = useCounter(),
     { t, english } = useWords()
+  const weekly = new Map(shop.reports.week.top.map(({ name, qty }) => [name, qty]))
+  const highlights = [...shop.products]
+    .sort((a, b) => (weekly.get(b.name) ?? 0) - (weekly.get(a.name) ?? 0))
+    .slice(0, 6)
   const idea =
     shop.insights.find((x) => x.kind === 'restock' || x.kind === 'out') || shop.insights[0]
   const p = shop.products.find((p) => p.id === idea?.id)
@@ -149,29 +153,31 @@ export function Home() {
           {idea ? 'See shop insights' : t('New item')}
         </button>
       )}
-      {ready ? (
+      {ready && (
         <button className="stock-lead" onClick={() => open('outreach', ready.item!)}>
           <Icon name="magic" size={18} />
           <span className="grow">{ready.name} is in stock · Share update</span>
           <Icon name="go" size={16} />
         </button>
-      ) : (
-        <div className="hint">
-          <Icon name="mic" size={16} />
-          <span className="small">
-            {english
-              ? 'Try “Asha paid ₹60” or “2 milk, 1 bread”'
-              : '“2 ' +
-                t('Milk') +
-                ', 1 ' +
-                t('Bread') +
-                '” · “' +
-                t('Milk') +
-                ' ' +
-                t('Price') +
-                '”'}
-          </span>
-        </div>
+      )}
+      {highlights.length > 0 && (
+        <section className="counter-stock">
+          <button className="link" onClick={() => open('stock')}>
+            <Icon name="box" size={17} />
+            {t('Stock')} · {shop.products.length}
+            <Icon name="go" size={16} />
+          </button>
+          {highlights.map(item => (
+            <Entry
+              key={item.id}
+              icon={<ProductPhoto sku={item.id} photo={item.photo} name={item.name} />}
+              title={<bdi>{item.name}</bdi>}
+              description={money(item.price) + ' / ' + item.unit}
+              end={<bdi>{item.qty}</bdi>}
+              onClick={() => open('item', item.id)}
+            />
+          ))}
+        </section>
       )}
     </>
   )
@@ -223,7 +229,7 @@ function ProductForm({ item: p, requested, product }: { item?: Product; requeste
       >
         <div className="pair">
           <Field label={t('Name')} name="name" required defaultValue={p?.name ?? product?.name ?? requested} />
-          <Field label={t('Pack / unit')} name="unit" placeholder="500 ml" defaultValue={p?.unit ?? product?.unit} />
+          <Field label={t('Pack / unit')} name="unit" defaultValue={p?.unit ?? product?.unit} />
         </div>
         <div className="pair">
           <Field
@@ -247,16 +253,15 @@ function ProductForm({ item: p, requested, product }: { item?: Product; requeste
             label={t(p ? 'Count on hand' : 'Opening stock')}
             name="qty"
             type="number"
-            step={1}
-            inputMode="numeric"
+            step={0.001}
+            inputMode="decimal"
             defaultValue={p?.qty ?? product?.qty ?? 0}
           />
-          <Field label={t('Shelf')} name="shelf" placeholder="B2" defaultValue={p?.shelf} />
+          <Field label={t('Shelf')} name="shelf" defaultValue={p?.shelf} />
         </div>
         <Field
           label={t('Also called · separate with commas')}
           name="aliases"
-          placeholder="Blue milk, Milma"
           defaultValue={p?.aliases.join(', ')}
         />
         <Field label={t('Barcode')} name="barcode" defaultValue={p?.barcode} />
@@ -313,9 +318,9 @@ function Receive({ item: p, received }: { item: Product; received?: Receipt }) {
             label="Units received"
             name="qty"
             type="number"
-            inputMode="numeric"
-            step={1}
-            min={1}
+            inputMode="decimal"
+            step={0.001}
+            min={0.001}
             defaultValue={received?.qty}
             required
           />
@@ -355,7 +360,7 @@ function Receive({ item: p, received }: { item: Product; received?: Receipt }) {
 }
 
 function ProductDetails({ item: p }: { item: Product }) {
-  const { open, shop } = useCounter(),
+  const { open, shop, review } = useCounter(),
     { t } = useWords()
   return (
     <>
@@ -386,6 +391,16 @@ function ProductDetails({ item: p }: { item: Product }) {
           {t('Edit')}
         </button>
       </div>
+      {p.qty > 0 && <details className="stock-loss">
+        <summary>Damaged or lost stock</summary>
+        <form className="stack" onSubmit={event => {
+          event.preventDefault()
+          review({type: 'writeoff', item: p.id, qty: fieldData(event.currentTarget).number('qty')!})
+        }}>
+          <Field type="number" name="qty" label={'Remove · ' + p.unit} min={0.001} max={p.qty} step={0.001} required />
+          <ReviewButton />
+        </form>
+      </details>}
       {p.batches
         .filter((b) => b.qty > 0)
         .map((b, index) => (
