@@ -226,3 +226,25 @@ def test_a_question_does_not_promise_to_remember_a_name(api, monkeypatch):
     body = asked.json()
     assert body["kind"] == "choose", body
     assert "remember" not in " ".join(body["lines"]).casefold()
+
+
+@MODEL
+def test_a_delivery_with_an_unsaid_count_asks_for_it_and_takes_the_answer(api, monkeypatch):
+    proposals = []
+
+    def extract(data, *args):
+        proposals.append(data["utterance"])
+        data["extracted"] = True
+        if data["utterance"] == "Add some oil 500 ml":
+            return dict(type="receive", item="Coconut oil 500ml", qty=1, unit="bottle")
+        return dict(type="query", topic="stock", item="Coconut oil 500ml")
+
+    monkeypatch.setattr(planner, "extract", extract)
+    for answer, qty in (("4", 4), ("6 bottles", 6)):
+        first = api.post("/api/plan", json={"text": "Add some oil 500 ml", "revision": 0}).json()
+        assert first["kind"] == "guide" and "token" not in first
+        assert first["lines"] == ["How many units of Coconut oil 500ml arrived?"]
+        reply = api.post("/api/plan", json={"text": answer, "revision": 0, "receipt": first["receipt"]})
+        review = reply.raise_for_status().json()
+        assert review["kind"] == "review" and review["action"] == dict(type="receive", item="oil", qty=qty)
+    assert proposals == ["Add some oil 500 ml"] * 2
