@@ -197,6 +197,7 @@ export type Plan = {
   stockRows?: { name: string; unit: string; available: number; buy: number | null; days: number; sold: number; forecast?: ForecastQuality }[]
   speech?: { text: string; lang: string; expires: number; signature: string }
   translationFallback?: boolean
+  unresolved?: boolean
   original?: string
   kind: 'review' | 'answer' | 'clarify' | 'choice' | 'guide' | 'choose'
   options?: { id: string; name: string; unit: string }[]
