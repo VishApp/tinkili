@@ -134,8 +134,8 @@ async def monitor(request, call_next):
         ACTIVE.reset(token)
         checks.SITE.reset(site)
         usage.RECEIPTS.reset(batch)
-    if event["outcome"] == "clarify" and "check" in asked:
-        event["check"] = asked["check"]
+    if event["outcome"] == "clarify":
+        event.update({k: asked[k] for k in ("check", "proposal") if k in asked})
     if _endpoint(request, event) or receipts:
         finish(event, response.status_code, start)
         response.headers["X-Tinkili-Event"] = event["id"]
