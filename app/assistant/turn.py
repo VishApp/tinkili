@@ -509,7 +509,7 @@ def interpret(interpreter, shop, day, previous, db):
     if kind == "orders":
         return {"kind": "navigate", "tab": "orders"}
     if kind == "clarify":
-        raise ValueError("I’m unsure which change or report you want. Nothing was saved.")
+        raise sarvam.Unresolved("I’m unsure which change or report you want. Nothing was saved.")
     if kind != "query" and evidence.NEGATION.search(text.casefold().replace("’", "'")):
         raise ValueError("No changes were made. Please check your request.")
     if kind == "sale":
