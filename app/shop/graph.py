@@ -10,7 +10,7 @@ def linked(product, relation):
     links[relation] = links.get(relation, 0) + 1
 
 
-def subgraph(shop, item_ids):
+def subgraph(shop, item_ids, *, expand=False):
     """Project selected SKU neighbourhoods without account, alias, or order text.
 
     Pickup edges cover only the retained board. Daily unit totals already include
@@ -24,8 +24,12 @@ def subgraph(shop, item_ids):
     together = defaultdict(Counter)
     for order in shop.get("orders", {}).values():
         state = order["status"]
-        basket = {row["item"] for row in order["items"] if row["item"] in products}
-        for sku in basket:
+        basket = {
+            row["item"]
+            for row in order["items"]
+            if row["item"] in (shop["products"] if expand else products)
+        }
+        for sku in basket & requested:
             orders[sku][state] += 1
             if state == "completed":
                 together[sku].update(basket - {sku})
