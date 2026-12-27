@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from datetime import timedelta
 from hashlib import sha256
 from uuid import uuid4
@@ -109,6 +110,7 @@ def test_per_shop_telemetry_does_not_store_content(counter, admin):
     assert rows[2]["intent"] == "units" and rows[2]["context"] == "sales"
     assert rows[3]["intent"] == "revenue" and rows[3]["source"] == "ledger"
     assert not any(word in json.dumps(rows) for word in ("milk", "widgets", "Asha", "₹", "token"))
+    assert [r.get("check") for r in rows] == [None, "item_sales.sold_query", None, None]
     assert not admin.get(EVENTS, params={"shop": "demo-" + "e" * 64}).json()["events"]
 
 
@@ -202,3 +204,17 @@ def test_reset_accepts_fractional_paise_without_rounding_or_erasing_usage(admin)
     assert after["users"][0]["allowance"] == response.json()
     assert after["budget"] == before["budget"]
     assert after["totals"] == before["totals"]
+
+
+def test_a_clarification_names_the_check_that_raised_it_without_the_request(counter, admin):
+    sid = counter.get("/api/shop").json()["shopId"]
+    asked = []
+    for text in ("Received -2 milk", "Received 5 mystery widgets", "What are today's sales?"):
+        r = counter.post("/api/plan", json={"revision": 0, "text": text})
+        assert r.status_code == 200
+        asked.append((r.json()["kind"], r.headers["x-tinkili-event"]))
+    rows = {row["id"]: row for row in admin.get(EVENTS, params={"shop": sid}).json()["events"]}
+    checks = [(kind, rows[event]["outcome"], rows[event].get("check")) for kind, event in asked]
+    assert [c[:2] for c in checks] == [("clarify", "clarify")] * 2 + [("answer", "answer")]
+    assert all(re.fullmatch(r"[a-z_]+\.[a-z_0-9]+", c[2]) for c in checks[:2]) and checks[2][2] is None
+    assert not any(word in json.dumps(list(rows.values())) for word in ("milk", "widgets", "mystery"))
