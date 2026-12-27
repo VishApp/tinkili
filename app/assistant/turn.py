@@ -718,7 +718,17 @@ def interpret(interpreter, shop, day, previous, db):
             if kind == "product":
                 evidence.check_money_roles(number_source, raw)
         available = Counter(Decimal(n) for n in sarvam.numbers(number_source))
-        if Counter(Decimal(str(n)) for n in amounts if n or kind == "product") - available:
+        if (
+            kind == "product"
+            and raw.get("item")
+            and set(raw) <= {"type", "item", "qty", "unit"}
+            and not available
+            and not previous
+        ):
+            # A stock count needs a number. With none said ("add some oil 500 ml") the
+            # request is a delivery whose count is asked for; the review shows the change.
+            raw, kind = {"type": "receive", "item": raw["item"]}, "receive"
+        elif Counter(Decimal(str(n)) for n in amounts if n or kind == "product") - available:
             raise ValueError("Please check the amount and quantity.")
     if kind == "receive":
         try:
