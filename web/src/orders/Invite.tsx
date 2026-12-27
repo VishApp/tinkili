@@ -9,7 +9,8 @@ export async function joinCustomer(token: string) {
   savePairing(data.shopId)
 }
 
-export function Invite() {
+export function Invite({ storeName }: { storeName?: string | null }) {
+  const [name, editName] = useState(storeName || '')
   const dialog = useRef<HTMLDialogElement>(null)
   const [link, setLink] = useState('')
   const [notice, show] = useState('')
@@ -22,7 +23,7 @@ export function Invite() {
     setBusy(true)
     if (!dialog.current?.open) dialog.current?.showModal()
     try {
-      const data = await request<{ token: string; connected: number }>('invite', {})
+      const data = await request<{ token: string; connected: number }>('invite', storeName === undefined ? {} : { storeName: name.trim() })
       setLink(location.origin + '/#join=' + data.token)
       connect(data.connected)
     } catch (e) {
@@ -56,7 +57,13 @@ export function Invite() {
   const local = ['localhost', '127.0.0.1'].includes(location.hostname)
   return (
     <>
-      <button className="alt tk-invite" onClick={issue} disabled={busy}>
+      {storeName !== undefined && (
+        <label className="tk-public-name">
+          Shop name for customers
+          <input maxLength={60} value={name} disabled={busy} onChange={e => editName(e.target.value)} />
+        </label>
+      )}
+      <button className="alt tk-invite" onClick={issue} disabled={busy || (storeName !== undefined && !name.trim())}>
         <Icon name="store" size={18} /> Connect customer
       </button>
       <dialog
