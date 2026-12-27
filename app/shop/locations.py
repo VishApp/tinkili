@@ -16,4 +16,4 @@ def product_labels(p):
 
 
 def store_name(s):
-    return STORES[s.get("storeKey", "lakshmi")]
+    return STORES[s["storeKey"]] if "storeKey" in s else s.get("storeName") or "Pickup shop"
