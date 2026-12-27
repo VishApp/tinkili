@@ -23,7 +23,7 @@ Tinkili is a mobile web app with a FastAPI server. The microphone starts only af
 4. After verification, the shopkeeper selects **Start packing** and **Mark ready**. Enter the four-digit PIN from the customer's screen at handover. **Complete pickup** records the sale exactly once. In a fresh shop, **Today** now shows ₹96 revenue and ₹17 gross profit.
 5. If checkout was interrupted, choose **Check payment** before paying again. The server checks the saved Razorpay order. The hold lasts 15 minutes from opening checkout. **Cancel order** checks for payment before releasing the items. If a payment was captured, use **Cancel and refund** before packing begins. A pending payment or refund keeps stock reserved. The order screen checks expired holds automatically.
 
-On one device, tap the Tinkili logo to return home. The counter opens the last selected store. To change it, tap the shop name above the microphone. An invited browser has customer access only. It sees catalogue prices, pickup availability and its own orders. Each order belongs to its original browser identity. To reconnect, use a new invite in the same browser profile. Clearing site data loses that identity. Use **History → Reset shop data** between unrelated demonstrations after finishing any active paid pickups and payment checks.
+On one device, tap the Tinkili logo to return home. The counter opens the last selected store on **Home**. Tap the microphone or choose **Or type here…**. Bill, Stock, Today and Orders also work manually and keep the smaller microphone at the top. Open **Today → Credit** for the ledger. To change it, tap the shop name above the microphone. An invited browser has customer access only. It sees catalogue prices, pickup availability and its own orders. Each order belongs to its original browser identity. To reconnect, use a new invite in the same browser profile. Clearing site data loses that identity. Use **History → Reset shop data** between unrelated demonstrations after finishing any active paid pickups and payment checks.
 
 ## Ask about the shop
 
@@ -45,9 +45,9 @@ On one device, tap the Tinkili logo to return home. The counter opens the last s
 
 ## Try a complete shift
 
-1. Choose **Open counter** in a fresh session. The sample shop has nine milk packs and recorded 84 sales of milk packs over seven full days. Tap **Why 15?** to see the arithmetic. Choose **Keep list updated** and confirm.
+1. Choose **Open counter** in a fresh session. The sample shop has nine milk packs and recorded 84 sales of milk packs over seven full days. Open **Stock → Stock check** and tap **Why 15?** to see the arithmetic. Choose **Keep list updated** and confirm.
 2. Say or type **Asha took 2 milk and 1 bread. ₹60 by UPI, rest on credit.** Check the names, quantities, price and payment before tapping **Confirm**. No bank transfer takes place.
-3. Open **Stock** to see seven milk packs and five loaves. The watched buy list now calls for 17 packs. **Credit** shows Asha owes ₹176, including her previous ₹140. **Today** shows one ₹96 sale and ₹17 gross profit. Ask “Can you brief me about today's sales?” from Stock or Bill. The counter displays the figures. Tap **Listen** for a short summary.
+3. Open **Stock** to see seven milk packs and five loaves. The watched buy list now calls for 17 packs. **Today → Credit** shows Asha owes ₹176, including her previous ₹140. **Today** shows one ₹96 sale and ₹17 gross profit. Ask “Can you brief me about today's sales?” from Stock or Bill. The counter displays the figures. Tap **Listen** for a short summary.
 4. Say **Asha paid ₹60 by UPI**. Confirm and see ₹116 remaining. This collection adds no sales revenue. Open **History** to review or undo the latest change.
 5. For a second customer, edit the bill and choose **Next customer**. Reopen a waiting bill to resume it. A late transcript stays with its original bill.
 6. Open **History → Reset shop data** for a fresh demonstration. Each demo expires after 24 hours.
