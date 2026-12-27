@@ -59,7 +59,11 @@ export function Voice({
     type(false)
   }, [draft.id, page])
   const { speech, device } = useSettings()
-  const words = copy[locale.id] ?? copy.en
+  const words = copy[locale.id] ?? {
+    opening: t('Loading…'),
+    sending: t('Sending…'),
+    pause: t('Pause') + ' → ' + t('Sending…'),
+  }
   const stop = useRef<ReturnType<typeof listen> | undefined>(undefined)
 
   function cancel() {
@@ -161,7 +165,7 @@ export function Voice({
           )}
         </div>
         <div className="controls">
-          <Preferences onDisplay={language} disabled={active || busy || listening} />
+          <Preferences voiceConfigured={shop.voice} onDisplay={language} disabled={active || busy || listening} />
           <button
             className="round history"
             aria-label={t('History')}
