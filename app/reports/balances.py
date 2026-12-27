@@ -309,6 +309,12 @@ def _answer(shop, lang, scope, intent, entries, *, prompt=None, speak=True):
         numbered = [f"{i}. {name}" for i, name in enumerate(names, 1)]
         if prompt:
             message = _PROMPTS.get(code, _PROMPTS["en"]).get(prompt, words.get(prompt))
+            if prompt == "invalid" and len(entries) == 1:
+                message = {
+                    "en": "There is only one person on this list.",
+                    "ml": "ഈ പട്ടികയിൽ ഒരാൾ മാത്രമേയുള്ളൂ.",
+                    "hi": "इस सूची में सिर्फ़ एक व्यक्ति है।",
+                }.get(code, message)
             return words["choose"], [message, *numbered], message
         if intent == "names":
             return words["names"], numbered, words["namesAudio"]
