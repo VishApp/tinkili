@@ -26,12 +26,20 @@ class _Unclear(Exception):
 _WORDS = {}
 for _series in (
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen",
+    "பூஜ்ஜியம் ஒன்று இரண்டு மூன்று நான்கு ஐந்து ஆறு ஏழு எட்டு ஒன்பது பத்து",
+    "সুন্য এক দুই তিন চার পাঁচ ছয় সাত আট নয় দশ",
+    "શૂન્ય એક બે ત્રણ ચાર પાંચ છ સાત આઠ નવ દસ",
+    "ಶೂನ್ಯ ಒಂದು ಎರಡು ಮೂರು ನಾಲ್ಕು ಐದು ಆರು ಏಳು ಎಂಟು ಒಂಬತ್ತು ಹತ್ತು",
+    "సున్నా ఒకటి రెండు మూడు నాలుగు ఐదు ఆరు ఏడు ఎనిమిది తొమ్మిది పది",
+    "शून्य एक दोन तीन चार पाच सहा सात आठ नऊ दहा",
+    "ਸਿਫ਼ਰ ਇੱਕ ਦੋ ਤਿੰਨ ਚਾਰ ਪੰਜ ਛੇ ਸੱਤ ਅੱਠ ਨੌਂ ਦਸ",
+    "ଶୂନ ଏକ ଦୁଇ ତିନି ଚାରି ପାଞ୍ଚ ଛଅ ସାତ ଆଠ ନଅ ଦଶ",
     "shunya ek do teen chaar paanch chhe saat aath nau das gyarah barah",
     "शून्य एक दो तीन चार पाँच छह सात आठ नौ दस ग्यारह बारह",
     "പൂജ്യം ഒന്ന് രണ്ട് മൂന്ന് നാല് അഞ്ച് ആറ് ഏഴ് എട്ട് ഒമ്പത് പത്ത്",
 ):
     _WORDS.update({word: str(n) for n, word in enumerate(_series.split())})
-_WORDS.update({"char": "4", "panch": "5", "che": "6", "पांच": "5", "एक्": "1", "ഒരു": "1", "രണ്ടു": "2"})
+_WORDS.update({"single": "1", "ஒரு": "1", "ఒక": "1", "একটা": "1", "একটি": "1", "char": "4", "panch": "5", "che": "6", "पांच": "5", "एक्": "1", "ഒരു": "1", "രണ്ടു": "2"})
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 _NUMBER_WORD = re.compile(r"(?<!\w)(" + "|".join(_WORDS) + r")(?!\w)")
 _MONEY = r"(?:₹\s*|rs\.?\s*|inr\s*)?(\d+(?:\.\d{1,2})?)(?:\s*(?:rupees?|rupaye|rupay|rs\.?|रुपये))?"
@@ -61,6 +69,8 @@ def normalize(text: str) -> str:
             return m[0]
         return _WORDS[m[0]]
 
+    text = re.sub(r"(?<!\w)(?:de|kar|likh|jod|दे|कर|लिख|जोड़) (?:do|दो)(?=\s*$|[.?!।,])", "", text)
+    text = re.sub(r"(?<!\w)(?:half(?: a)?|आधा|aadha|അര)\s*(?=kg|kilo|किलो|കിലോ)", "0.5 ", text)
     text = _NUMBER_WORD.sub(number, text)
     text = re.sub(
         r"\b(" + "|".join(_TENS) + r")(?:[- ]([1-9])\b)?\b",
@@ -169,6 +179,8 @@ class Catalog:
 
 
 def parse_amount(value: str) -> int | float:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{1,15}(?:\.\d{1,8})?", value):
+        raise ValueError("Check the amount and quantity.")
     value = Decimal(value)
     return int(value) if value == int(value) else float(value)
 
@@ -177,11 +189,11 @@ def _line(text: str, cat: Catalog, *, change=False) -> dict | None:
     text = text.strip(" ,.")
     if ordered := re.fullmatch(rf"(.+) (\d+) ({_UNITS})", text):
         text = f"{ordered[2]} {ordered[3]} of {ordered[1]}"
-    if mass := re.fullmatch(r"(\d+)(kg|l|g|ml) (.+)", text):
+    if mass := re.fullmatch(r"(\d+(?:\.\d{1,3})?)(kg|l|g|ml) (?:of )?(.+)", text):
         item = cat.item(mass[3])
         if item and any(p["id"] == item and p["unit"] == mass[2] for p in cat.products):
             text = f"{mass[1]} {mass[3]}"
-    match = re.fullmatch(r"(\d+)\s+(.+)", text)
+    match = re.fullmatch(r"(\d+(?:\.\d{1,3})?)\s+(.+)", text)
     if match:
         qty, label = match.groups()
     elif match := re.fullmatch(r"(.+?)\s+(?:(?:to|x|×)\s*)?(\d+)", text):
@@ -213,12 +225,13 @@ def _line(text: str, cat: Catalog, *, change=False) -> dict | None:
         if re.search(_SIZE, label) and cat.item(re.sub(_SIZE, "", label).strip()):
             raise _Unclear("Check the product size. Choose the exact pack in Stock.")
         return None
-    if int(qty) == 0 and not change:
+    if parse_amount(qty) == 0 and not change:
         raise _Unclear("How many units? Enter a positive quantity.")
-    return {"item": item, "qty": int(qty)}
+    return {"item": item, "qty": parse_amount(qty)}
 
 
 _BILL_WORDS = {
+    "gpay":"upi", "ജിപേ":"upi", "യുപിഐ":"upi", "ക്യാഷ്":"cash", "जीपे":"upi",
     "ने": "ne", "को": "ko", "लिया": "liya", "लिए": "liye", "लिये": "liye",
     "यूपीआई": "upi", "कैश": "cash", "नकद": "cash", "से": "se",
     "दिया": "diya", "दिए": "diye", "दिये": "diye", "बाकी": "baaki",
@@ -331,12 +344,14 @@ def _accounts(text: str, cat: Catalog) -> dict | None:
         rf"(.+?) ne {_MONEY}(?: (cash|upi)(?: se| mein)?)? (?:diya|diye|bhara|pay kiya)", text
     ):
         name, amount, mode = match.groups()
-        return {
+        payment = {
             "type": "payment",
             "customer": cat.account(name, kind),
             "amount": parse_amount(amount),
-            "method": mode or "cash",
         }
+        if mode:
+            payment["method"] = mode
+        return payment
     elif match := re.fullmatch(rf"(?:received|collected|got|payment of) {_MONEY} from (.+)", text):
         amount, name = match.groups()
     elif match := re.fullmatch(rf"(?:i |we )?paid (?:supplier )?(.+?) {_MONEY}", text):
@@ -744,7 +759,7 @@ def _validate(action: dict, cat: Catalog, text: str) -> dict:
             if type(value) is not bool:
                 raise _Unclear(_CLARIFY)
         elif k == "qty":
-            if type(value) is not int or value < 0:
+            if type(value) not in (float, int) or value < 0:
                 raise _Unclear(_CLARIFY)
         elif k == "items":
             if not isinstance(value, list) or not 1 <= len(value) <= 50:
@@ -756,7 +771,7 @@ def _validate(action: dict, cat: Catalog, text: str) -> dict:
                     or not isinstance(line["item"], str)
                 ):
                     raise _Unclear(_CLARIFY)
-                if type(line["qty"]) is not int or line["qty"] < (0 if kind == "change" else 1):
+                if type(line["qty"]) not in (float, int) or line["qty"] < (0 if kind == "change" else 0.001):
                     raise _Unclear("Check the quantity for each item.")
                 line["item"] = cat.item(line["item"])
                 if not line["item"]:
@@ -833,7 +848,14 @@ def _validate(action: dict, cat: Catalog, text: str) -> dict:
             remaining, count = remove_label(remaining, name)
             if count and cat.item(name) != action["item"]:
                 raise _Unclear("Check the product and pack for this delivery.")
-    numbers = Counter(Decimal(n) for n in sarvam.numbers(re.sub(_SIZE, "", wording)))
+    numeric_text = re.sub(_SIZE, "", wording)
+    if kind in ("sale", "change"):
+        from . import evidence
+        resolved = {line["item"] for line in action["items"]}
+        numeric_text, _ = evidence.without_products(wording, cat, resolved)
+        by_id = {p["id"]: p for p in cat.products}
+        evidence.verify_measures(numeric_text, [(by_id[line["item"]], line["qty"]) for line in action["items"]])
+    numbers = Counter(Decimal(n) for n in sarvam.numbers(numeric_text))
     values = [v for k, v in action.items() if k in _MONEY_FIELDS or k == "qty"]
     values.extend(line["qty"] for line in action.get("items", []))
     extracted = Counter(Decimal(str(v)) for v in values if v)
@@ -862,13 +884,6 @@ def _validate(action: dict, cat: Catalog, text: str) -> dict:
             and not ("paid" in action or action.get("method") == "credit")
         ):
             raise _Unclear("Please check how much was paid and how much is credit.")
-    if kind in {"sale", "change"}:
-        resolved = {line["item"] for line in action["items"]}
-        remaining = wording
-        for name in sorted(cat.names, key=len, reverse=True):
-            remaining, count = remove_label(remaining, name)
-            if count and cat.item(name) not in resolved:
-                raise _Unclear("Check the order. I could not match all the products.")
     return action
 
 
