@@ -3,7 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from urllib.request import urlopen
 
 ROOT = Path(os.environ.get("TINKILI_MODEL_DIR", Path.home() / ".cache/tinkili/minilm-v1"))
@@ -15,7 +15,7 @@ FILES = {
 }
 _lock = Lock()
 _session = None
-_cache = {}
+_inference = BoundedSemaphore(2)
 
 
 def check(path, digest):
@@ -45,8 +45,6 @@ def _load():
 
     for name, digest in FILES.items():
         check(ROOT / Path(name).name, digest)
-    tokenizer = Tokenizer.from_file(str(ROOT / "tokenizer.json"))
-    tokenizer.enable_truncation(max_length=128)
     options = ort.SessionOptions()
     options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
@@ -55,35 +53,46 @@ def _load():
     engine = ort.InferenceSession(
         str(ROOT / "model_quantized.onnx"), options, providers=["CPUExecutionProvider"]
     )
+    # Build the session first so the tokenizer can reuse temporary model-loading allocations.
+    tokenizer = Tokenizer.from_file(str(ROOT / "tokenizer.json"))
+    tokenizer.enable_truncation(max_length=128)
     return tokenizer, engine
 
 
-def embed(text, *, catalogue=False):
+def embed_batch(texts):
     import numpy as np
 
     global _session
-    with _lock:
-        fingerprint = hashlib.sha256(text.encode()).digest()
-        if catalogue and fingerprint in _cache:
-            return _cache[fingerprint]
-        if _session is None:
-            _session = _load()
-        tokenizer, engine = _session
-        encoded = tokenizer.encode(text)
-        fields = dict(
-            input_ids=encoded.ids,
-            attention_mask=encoded.attention_mask,
-            token_type_ids=encoded.type_ids,
+    if _session is None:
+        with _lock:
+            if _session is None:
+                _session = _load()
+    tokenizer, engine = _session
+    with _inference:
+        encoded = [tokenizer.encode(text) for text in texts]
+        length = max(len(e.ids) for e in encoded)
+        fields = {
+            "input_ids": "ids",
+            "attention_mask": "attention_mask",
+            "token_type_ids": "type_ids",
+        }
+        feed = {}
+        for item in engine.get_inputs():
+            pad = 1 if item.name == "input_ids" else 0
+            feed[item.name] = np.asarray(
+                [getattr(e, fields[item.name]) + [pad] * (length - len(e.ids)) for e in encoded],
+                dtype=np.int64,
+            )
+        hidden = engine.run(None, feed)[0]
+        mask = feed["attention_mask"][:, :, None]
+        vectors = (hidden * mask).sum(axis=1) / mask.sum(axis=1)
+        return (vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-9)).astype(
+            "<f4"
         )
-        feed = {i.name: np.asarray([fields[i.name]], dtype=np.int64) for i in engine.get_inputs()}
-        hidden = engine.run(None, feed)[0][0]
-        vector = np.average(hidden, axis=0, weights=encoded.attention_mask)
-        result = (vector / max(np.linalg.norm(vector), 1e-9)).astype("<f4")
-        if catalogue:
-            if len(_cache) >= 2048:
-                _cache.pop(next(iter(_cache)))
-            _cache[fingerprint] = result
-        return result
+
+
+def embed(text, *, catalogue=False):
+    return embed_batch([text])[0]
 
 
 if __name__ == "__main__":
