@@ -461,28 +461,6 @@ select option {
   .content {
     gap: 15px;
   }
-  .welcome .work {
-    padding-block: clamp(32px, 5.8dvh, 59px) 30px;
-  }
-  .welcome .content {
-    gap: 20px;
-  }
-  .welcome .advice {
-    gap: 19px;
-  }
-  .welcome .hero-art {
-    width: clamp(110px, 11vw, 145px);
-  }
-  .welcome .advice h1 {
-    font-size: clamp(26px, 2.6vw, 34px);
-    letter-spacing: -1.3px;
-    line-height: 1.12;
-    margin-bottom: 15px;
-  }
-  .welcome .advice p {
-    line-height: 1.55;
-    font-size: 17px;
-  }
   .actionrow .action {
     min-height: 54px;
   }
@@ -517,12 +495,8 @@ select option {
   .desktop-foot {
     padding-block: 1px;
   }
-  .welcome .work,
   .work {
     padding-block: 12px;
-  }
-  .welcome .content {
-    gap: 10px;
   }
   .nav {
     padding-block: 6px;
@@ -888,13 +862,6 @@ label.row:has(.update-language) {
 .counter .voice-pane :is(.brand, .store-choice, .tk-language-trigger, .history, .type-toggle) {
   min-height: 44px;
   min-width: 44px;
-}
-.counter.welcome .work .content,
-.counter.welcome .stack > .advice {
-  flex: 0 0 auto;
-}
-.counter.welcome .work .stack > .actionrow {
-  margin-top: 0;
 }
 .stock-loss summary {
   cursor: pointer;
