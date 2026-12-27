@@ -7,11 +7,13 @@ import './counter/counter.css'
 import './customer/market.css'
 import { Landing, type View } from './Storefront'
 import { Customer } from './customer/Customer'
+import { OfflineNotes } from './counter/Offline'
+import { identifyCounter } from './shared/counterSession'
 import { Counter } from './counter/Counter'
 import { joinCustomer } from './orders/Invite'
 import { locales } from './shared/languages'
 import { LanguageSettings } from './shared/Preferences'
-import { account, initIdentity, paired, leaveDemo, message, refresh, inCloud } from './shared/api'
+import { account, initIdentity, prepareIdentity, paired, leaveDemo, message, refresh, inCloud } from './shared/api'
 import { Bird } from './shared/Art'
 import type { Shop } from './shared/model'
 import { Language } from './shared/ui'
@@ -73,7 +75,10 @@ function Routes({ switchLanguage }: { switchLanguage: (language: typeof locales.
         : view === 'start'
           ? 'Tinkili'
           : 'Tinkili · Counter'
-    if (view === 'start') return
+    if (view === 'start') {
+      void prepareIdentity().catch(() => {})
+      return
+    }
     async function load() {
       if (view === 'join') {
         const token = location.hash.slice('#join='.length)
@@ -90,7 +95,7 @@ function Routes({ switchLanguage }: { switchLanguage: (language: typeof locales.
       else if (paired()) setView('customer')
       else {
         const next = await refresh()
-        if (live) set(next)
+        if (live) { identifyCounter(next.shopId); set(next) }
       }
     }
     load().catch((e) => {
@@ -101,6 +106,8 @@ function Routes({ switchLanguage }: { switchLanguage: (language: typeof locales.
     }
   }, [view])
   if (view === 'start') return <Landing go={go} />
+  if ((view === 'shopkeeper' || view === 'orders') && !shop && !navigator.onLine && !paired())
+    return <main className="startup"><Bird /><OfflineNotes /></main>
   if (view === 'customer' && ready) return <Customer go={go} linked={paired()} />
   if (view !== 'join' && view !== 'customer' && shop)
     return (
