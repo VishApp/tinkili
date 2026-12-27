@@ -10,13 +10,20 @@ def main():
     with httpx.Client(base_url=f"http://127.0.0.1:{os.getenv('PORT', '8080')}", timeout=8) as c:
         for n in range(40):
             try:
-                if c.get("/healthz").json().get("ok"):
+                if c.get("/api/health").json().get("ok"):
                     break
             except httpx.ConnectError:
                 time.sleep(0.5)
         else:
             raise RuntimeError("The local server did not start.")
-        assert c.get("/api/config").json() == {"mode": "local"}
+        config = c.get("/api/config").raise_for_status().json()
+        languages = config.pop("spokenLanguages")
+        assert config == {"mode": "local"}
+        assert (
+            isinstance(languages, list)
+            and languages
+            and all(isinstance(x, str) and x for x in languages)
+        )
         assert "Tinkili" in c.get("/").text
         assert c.get("/manifest.webmanifest").json()["display"] == "standalone"
         assert c.get("/sw.js").status_code == 200
