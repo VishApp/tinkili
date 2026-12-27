@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.orders.metrics import EVENTS
+from app.reports.windows import Period
 
 from . import product_guide
 
@@ -13,6 +13,7 @@ class ReportContext(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     kind: Literal[
         "units",
+        "forecast",
         "sales",
         "stock",
         "restock",
@@ -24,6 +25,8 @@ class ReportContext(BaseModel):
         "out",
         "bills",
         "profit",
+        "highest_profit",
+        "lowest_profit",
         "average_bill",
         "margin",
         "units_total",
@@ -40,7 +43,7 @@ class ReportContext(BaseModel):
     ]
     view: Literal["auto", "compare", "trend", "breakdown"] | None = None
     metric: Literal["profit"] | None = None
-    period: Literal["day", "week", "month", "yesterday"]
+    period: Period
     horizon: Literal[1] | None = None
     item: str | None = Field(None, max_length=90)
     scope: Literal["customer", "supplier", "pending"] | None = None
@@ -50,19 +53,31 @@ class ReportContext(BaseModel):
     @model_validator(mode="after")
     def check_scope(self):
         if self.horizon is not None and (
-            self.kind not in {"restock", "inventory"} or self.period != "day"
+            self.kind not in {"restock", "inventory", "forecast"} or self.period != "day"
         ):
             raise ValueError("Invalid restock horizon.")
-        if self.period == "yesterday" and self.kind not in EVENTS and self.kind != "order_delivery":
+        if self.period.startswith("next_") and self.kind != "forecast":
             raise ValueError("Invalid follow-up period.")
         if self.kind == "credit":
-            if self.item or self.view or self.metric or self.revision is None:
+            if (
+                self.period != "day"
+                or self.item
+                or self.view
+                or self.metric
+                or self.revision is None
+            ):
                 raise ValueError("Invalid balance context.")
             if self.account and self.scope not in ("customer", "supplier"):
                 raise ValueError("Missing account scope.")
         elif self.scope or self.account or self.revision is not None:
             raise ValueError("Unexpected balance context.")
         return self
+
+
+class Pick(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    ticket: str = Field(min_length=16, max_length=2000)
+    item: str = Field(min_length=1, max_length=64)
 
 
 class Plan(BaseModel):
@@ -80,3 +95,4 @@ class Plan(BaseModel):
     answerField: Literal["name", "qty", "price", "unit"] | None = None
     guide: product_guide.Guide | None = None
     receipt: str | None = Field(None, min_length=1, max_length=128)
+    pick: Pick | None = None
