@@ -3,6 +3,7 @@ import { localeOptions } from '../shared/languages'
 import { formatDate, money, type Account, type Period } from '../shared/model'
 import { CounterError, inCloud, ownerEnabled, pickupPreview, message, refresh } from '../shared/api'
 import { Icon } from '../shared/Art'
+import { SavedReports } from './ReportTools'
 import {
   type Route,
   useCounter,
@@ -451,7 +452,6 @@ export function Reports({ route }: { route: Route }) {
             required
             name="name"
             defaultValue={route.id}
-            placeholder="Coconut oil 1L"
           />
           <Field
             label="Number of requests"
@@ -669,6 +669,7 @@ export function History() {
       {!shop.history.length && (
         <p className="small">Your next confirmed action will appear here.</p>
       )}
+      <SavedReports key={shop.shopId} />
       <footer className="shop-settings">
         <strong>{shop.demo ? 'Shop data' : 'Owner account'}</strong>
         <p className="small">
