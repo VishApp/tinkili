@@ -1,6 +1,7 @@
 import json
 from copy import deepcopy
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -245,10 +246,21 @@ def test_live_request_context_can_change_voice_without_transmitting_financial_da
         person = send("What was their name?", initial["context"])
         assert person["lines"] == ["Asha"]
         assert "₹140" in send("How much?", person["context"])["lines"][0]
-        question = send("Who wants me the money?")
-        assert question["kind"] == "clarify" and "₹" not in str(question)
-        answer = send("Customers", question["context"])
-        assert answer["context"]["scope"] == "customer" and "Ravi" not in str(answer)
+        sent = []
+
+        def complete(url, **kwargs):
+            sent.append(kwargs["json"])
+            intent = dict(type="query", topic="credit", item="ALL", period="day", view="auto")
+            content = {"choices": [{"message": {"content": json.dumps(intent)}}]}
+            return httpx.Response(200, request=httpx.Request("POST", url), json=content)
+
+        monkeypatch.setattr(sarvam.httpx, "post", complete)
+        both = send("Who wants me the money?")
+        assert len(sent) == 1 and not any(
+            s in json.dumps(sent) for s in ("Asha", "Ravi", "140", "450")
+        )
+        assert "Customers who owe you" in both["lines"][0]
+        assert any("Suppliers you owe" in line for line in both["lines"])
         assert client.get("/api/shop").json() == original
 
 
