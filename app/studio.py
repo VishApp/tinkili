@@ -145,7 +145,7 @@ class AccountReset(BaseModel):
     id: str = Field(pattern=r"^[0-9a-f]{16}$")
     day: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     calls: int = Field(ge=0)
-    paise: int = Field(ge=0)
+    paise: float = Field(ge=0, allow_inf_nan=False)
     resets: int = Field(ge=0)
 
 
@@ -157,18 +157,20 @@ def reset_limit(payload: AccountReset, actor: Operator):
 
 
 @app.get("/api/studio/activity")
-def events(actor: Operator, shop: str | None = None):
+def events(actor: Operator, shop: str | None = None, days: int = 1, cursor: str | None = None):
     if shop is not None and not administration.SHOP_ID.fullmatch(shop):
         raise HTTPException(422, "Choose a valid shop.")
-    return {"events": activity.recent(app.state.db, shop)}
+    rows = activity.recent(app.state.db, shop, days=days, cursor=cursor, limit=201)
+    return {"events": rows[:200], "nextCursor": rows[199]["id"] if len(rows) > 200 else None}
 
 
 @app.get("/api/studio/requests")
-def requests_report(actor: Operator):
+def requests_report(actor: Operator, days: int = 1, cursor: str | None = None):
     fields = ("id", "requestAt", "endpoint", "status", "ms", "outcome", "providers",
               "estimatedPaise", "calls")
-    rows = activity.recent(app.state.db, requests=True)
-    return {"requests": [{k: row[k] for k in fields if k in row} for row in rows]}
+    rows = activity.recent(app.state.db, requests=True, days=days, cursor=cursor, limit=201)
+    return {"requests": [{k: row[k] for k in fields if k in row} for row in rows[:200]],
+            "nextCursor": rows[199]["id"] if len(rows) > 200 else None}
 
 
 @app.get("/")
