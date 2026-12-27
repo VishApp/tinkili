@@ -187,3 +187,42 @@ def test_firestore_read_keeps_document_version_and_expiry(emulator):
         assert after.get("expiresAt") == before.get("expiresAt")
     finally:
         client.close()
+
+
+def test_large_shop_atomic_updates_history_and_retirement(db, monkeypatch):
+    now = store._now()
+    monkeypatch.setattr(store, "_now", lambda: now)
+    shop = "owner-" + "a" * 64
+    client = db()
+    catalogue = {str(i): {"name": uuid4().hex, "stock": i, "description": "നല്ലത്" * 8}
+                 for i in range(10000)}
+    ledger = {str(i): {"bill": uuid4().hex, "total": 3 * i} for i in range(4000)}
+    large = dict(products=catalogue, days=ledger)
+    client.transact(shop, lambda _: (large, None))
+    client.transact("demo-a", lambda _: (large, None))
+    now += timedelta(days=2)
+    assert client.transact("demo-a", lambda old: ({}, old)) is None
+    assert db().transact(shop, lambda old: (old, old)) == large
+    assert len(client._shop_page("owner", 5)) == 1
+    def adjust(old):
+        old["products"]["100"]["stock"] += 2
+        return old, old["products"]["100"]["stock"]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _: client.transact(shop, adjust), range(2))) == [102, 104]
+    def abort(old):
+        old["days"].clear()
+        raise HTTPException(409)
+    with pytest.raises(HTTPException):
+        client.transact(shop, abort)
+    assert client.transact(shop, lambda old: ({"small": True}, old["days"])) == ledger
+    assert client.transact(shop, lambda old: (old, old)) == {"small": True}
+
+
+def test_missing_segment_cannot_be_overwritten(tmp_path):
+    client = store.SQLiteStore(tmp_path / "corrupt.sqlite")
+    client.transact("owner-a", lambda _: ({"days": ["z" * 1000] * 2000}, None))
+    with client._write() as db:
+        assert db.execute("DELETE FROM records WHERE key LIKE 'segment-%'").rowcount == 1
+    with pytest.raises(HTTPException) as error:
+        client.transact("owner-a", lambda _: ({}, None))
+    assert error.value.status_code == 503
