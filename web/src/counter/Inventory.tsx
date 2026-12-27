@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Icon } from '../shared/Art'
 import { ProductPhoto, useProductPhoto } from '../shared/ProductPhoto'
 import { Catalogue } from './Bills'
-import { type Product, type Action, money, formatDate, total } from '../shared/model'
+import { type Product, type Action, money, formatDate } from '../shared/model'
 import {
   type Route,
   useCounter,
@@ -61,8 +61,8 @@ export function Suggest({ item }: { item: Product }) {
   )
 }
 
-export function Home() {
-  const { shop, draft, open, nextCustomer } = useCounter(),
+function StockCheck() {
+  const { shop, open } = useCounter(),
     { t, english } = useWords()
   const weekly = new Map(shop.reports.week.top.map(({ name, qty }) => [name, qty]))
   const highlights = [...shop.products]
@@ -75,46 +75,6 @@ export function Home() {
   const ready = shop.requests.find(
     (r) => r.item && !r.sharedOn && shop.products.some((p) => p.id === r.item && p.qty > 0),
   )
-  const sale = draft.sale
-  if (sale.items.length)
-    return (
-      <>
-        <div className="row">
-          <span className="label">
-            <Icon name="receipt" size={17} />
-            {t('Bill')} {draft.id}
-          </span>
-          <button className="link" onClick={() => open('waiting')}>
-            Open bills <Icon name="go" size={15} />
-          </button>
-        </div>
-        <div className="advice">
-          <div>
-            <h1>
-              {money(total(sale, shop.products))} · {sale.customer || 'Walk-in'}
-            </h1>
-            <p className="note-text">
-              {sale.items
-                .map(
-                  (line) =>
-                    line.qty +
-                    ' × ' +
-                    t(shop.products.find((p) => p.id === line.item)?.name || line.item),
-                )
-                .join(', ')}
-            </p>
-          </div>
-        </div>
-        <div className="actionrow">
-          <button className="action" onClick={() => open('bill')}>
-            {english ? 'Continue bill' : t('Bill')}
-          </button>
-          <button className="alt" onClick={() => nextCustomer()}>
-            {t('Next customer')}
-          </button>
-        </div>
-      </>
-    )
   return (
     <>
       <div className="row">
@@ -511,10 +471,12 @@ export function Inventory({ route }: { route: InventoryRoute }) {
           ['stock', t('Stock')],
           ['expiry', t('Expiry')],
           ['buy', t('Buy list')],
+          ['stockCheck', t('Stock check')],
         ]}
         value={page}
         onChange={(choice) => open(choice)}
       />
+      {page === 'stockCheck' && <StockCheck />}
       {page === 'stock' && <Catalogue stock />}
       {page === 'expiry' && (
         <div>
