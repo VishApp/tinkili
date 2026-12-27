@@ -177,3 +177,28 @@ def test_reset_requires_studio_operator_and_current_account_snapshot(admin, coun
     assert admin.post(path, json=payload).status_code == 409
     db.charge("qa", "testclient", 1500)
     assert admin.get("/api/studio/usage").json()["budget"]["usedPaise"] == 3000
+
+
+def test_reset_accepts_fractional_paise_without_rounding_or_erasing_usage(admin):
+    from app.platform import usage
+
+    db = main.app.state.db
+    with usage.measure("v2/chat/completions", {"json": {"model": "sarvam-105b"}}) as meter:
+        db.charge("qa", "testclient", 7)
+        meter.success({"usage": {"prompt_tokens": 211, "completion_tokens": 49}})
+    before = admin.get("/api/studio/usage").json()
+    user = before["users"][0]
+    payload = {"id": user["id"], **{k: user["allowance"][k] for k in ("day", "calls", "paise", "resets")}}
+    assert payload["paise"] == 0.3335
+    path = "/api/studio/usage/reset"
+    assert admin.post(path, json={**payload, "paise": 0.33}).status_code == 409
+    assert admin.post(path, json={**payload, "paise": "0.3335"}).status_code == 422
+    response = admin.post(path, json=payload)
+    assert response.status_code == 200
+    assert response.json()["calls"] == response.json()["paise"] == 0
+    assert response.json()["resets"] == 1
+    assert admin.post(path, json=payload).status_code == 409
+    after = admin.get("/api/studio/usage").json()
+    assert after["users"][0]["allowance"] == response.json()
+    assert after["budget"] == before["budget"]
+    assert after["totals"] == before["totals"]
