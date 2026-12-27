@@ -37,6 +37,7 @@ import {
 import { type Route, type Screen, CounterContext, Entry, useWords } from '../shared/ui'
 import { TurnForm } from './TurnForm'
 import { Voice } from './Voice'
+import { OfflineNotes } from './Offline'
 import { Spoken } from './Spoken'
 import { ReportChart, RememberReport } from './ReportTools'
 import { InventoryTable, ReportVisual } from './ReportVisual'
@@ -140,8 +141,8 @@ export function Counter({
   const key = 'tinkili-bills-1-' + shop.shopId
   const receiptKey = key + '-confirming'
   const [drawer, setDrawer] = useState(() => restore(key))
-  const [route, navigate] = useState<InventoryRoute>({ page: inbox && initial.demo ? 'orders' : 'home' })
-  const [result, display] = useState<(Plan & { text?: string; editText?: string; question?: string; inputLang?: string | null; saved?: boolean; confirmedRevision?: number; byVoice?: boolean; resume?: Plan }) | null>(() =>
+  const [route, navigate] = useState<InventoryRoute>({ page: inbox ? 'orders' : 'home' })
+  const [result, display] = useState<(Plan & { text?: string; editText?: string; question?: string; inputLang?: string | null; saved?: boolean; confirmedRevision?: number; queued?: boolean; byVoice?: boolean; resume?: Plan }) | null>(() =>
     unfinished(receiptKey),
   )
   const [retry, hold] = useState(Boolean(result?.token))
@@ -195,7 +196,10 @@ export function Counter({
     if (!result) return
     const value = result.context ?? result.insight
     if (result.saved || result.action || result.token || result.cancelled) return forget()
-    if (!value || !('period' in value)) return
+    if (!value || !('period' in value)) {
+      if (result.kind === 'clarify') forget()
+      return
+    }
     const reference = Object.fromEntries(Object.entries(value).filter(([k]) =>
       ['kind','period','scope','item','metric','view','horizon','revision','account'].includes(k)))
     const previous = prior.current && prior.current.until > Date.now() ? prior.current.history : []
@@ -203,7 +207,7 @@ export function Counter({
     prior.current = next
     try { sessionStorage.setItem(memoryKey, JSON.stringify(next)) } catch {}
   }, [result])
-  const visitingOrders = shop.demo && page === 'orders'
+  const visitingOrders = page === 'orders'
   const [watchOrders, watch] = useState(Boolean(initial.hasBuyers))
   useEffect(() => {
     if (visitingOrders || shop.hasBuyers) watch(true)
@@ -224,8 +228,8 @@ export function Counter({
   )
   const incoming = orders.board?.orders.filter((o) => o.status === 'requested').length ?? 0
   useEffect(() => {
-    if (shop.demo) history.replaceState(null, '', visitingOrders ? '#orders' : '#shopkeeper')
-  }, [visitingOrders, shop.demo])
+    history.replaceState(null, '', visitingOrders ? '#orders' : '#shopkeeper')
+  }, [visitingOrders])
   const at = useRef(0)
   const latestRevision = useRef(shop.revision)
   latestRevision.current = shop.revision
@@ -235,8 +239,10 @@ export function Counter({
     try {
       sessionStorage.setItem(key, JSON.stringify(value))
       savingError(false)
+      return true
     } catch {
       savingError(true)
+      return false
     }
   }
   function dismiss(keepReport = false) {
@@ -274,7 +280,7 @@ export function Counter({
     warn(message(error))
   }
   function mutate(change: Partial<Draft>, base: Draft = active(current.current)) {
-    save(update(current.current, { ...base, ...change, version: base.version + 1 }))
+    return save(update(current.current, { ...base, ...change, version: base.version + 1 }))
   }
   function edit(sale: Sale) {
     mutate({ sale })
@@ -336,6 +342,7 @@ export function Counter({
     inputLang?: string | null,
     reconsider = false,
     answerField?: Plan['field'],
+    pick?: { ticket: string; item: string },
   ) {
     if (lock.current) return
     lock.current = true
@@ -363,6 +370,7 @@ export function Counter({
         voiceSignal,
         prior.current && prior.current.until > Date.now() ? prior.current.history : undefined,
         answerField,
+        pick,
       )
       if (voiceSignal?.aborted) return
       if (!isCurrent(origin, visit)) {
@@ -370,7 +378,7 @@ export function Counter({
           parkLateSpeech(origin, input, true)
         return
       }
-      if (plan.destination === 'orders' && shop.demo) {
+      if (plan.destination === 'orders') {
         if (origin.text === input) mutate({ text: '' })
         forget()
         navigate({ page: 'orders' })
@@ -401,6 +409,7 @@ export function Counter({
           ? delivery ?? (result?.kind === 'guide' ? result : result?.resume)
           : undefined,
         question: plan.kind === 'answer' && typeof input === 'string' ? input : undefined,
+        choiceText: plan.kind === 'choose' && typeof input === 'string' ? input : undefined,
         inputLang,
         text:
           typeof input === 'string' &&
@@ -448,12 +457,23 @@ export function Counter({
   }
   async function confirm() {
     if (!result?.token || lock.current || recording || transcribing !== undefined) return
+    if (!navigator.onLine) {
+      try {
+        if (retry) return
+        const queued = { ...result, queued: true, confirmedRevision: latestRevision.current + 1 }
+        sessionStorage.setItem(receiptKey, JSON.stringify(queued))
+        display(queued)
+        hold(true)
+        warn('')
+      } catch { savingError(true) }
+      return
+    }
     lock.current = true
     pending(true)
     warn('')
     hold(true)
     const confirmedRevision = retry ? result.confirmedRevision : latestRevision.current + 1
-    const confirmation = { ...result, confirmedRevision }
+    const confirmation = { ...result, queued: false, confirmedRevision }
     display(confirmation)
     try {
       sessionStorage.setItem(receiptKey, JSON.stringify(confirmation))
@@ -541,7 +561,7 @@ export function Counter({
   const singleBalance = result?.context?.kind === 'credit' && result.context.account &&
     result.kind === 'answer' && result.lines.length === 1
   const undoable = result?.saved && shop.canUndo && result.confirmedRevision === shop.revision
-  const shortcut = result?.context?.kind.startsWith('order_') && shop.demo
+  const shortcut = result?.context?.kind.startsWith('order_')
     ? 'orders' : result?.tab === 'requests' ? 'requests' : undefined
   const decision = isReview || result?.saved || result?.resume?.receipt || shortcut
   return (
@@ -552,6 +572,7 @@ export function Counter({
         lang={locale.id}
         onKeyDown={(e) => {
           if (!busy && !retry && e.key === 'Escape') {
+            if (result?.token || result?.receipt || result?.guide || result?.resume?.receipt || e.defaultPrevented) return
             if (result) cancelReview()
             else open('home')
           }
@@ -594,6 +615,8 @@ export function Counter({
           problem={voiceProblem}
         />
         <main ref={body} className={'work' + (result ? ' response' : '')} aria-label="Shop counter">
+          {online && !result && !busy && !draft.text && !draft.sale.items.length && page === 'home' &&
+            <OfflineNotes shop={shop.shopId} onUse={text => mutate({text})} />}
           {updateReady && !retry && (
             <button className="link" onClick={() => location.reload()}>
               Update ready · Reload Tinkili
@@ -601,12 +624,14 @@ export function Counter({
           )}
           {retry && !busy && (
             <p className="noterow warn">
-              Save status unknown. Retry this confirmation to check or finish it once.
+              {result?.queued
+                ? 'Queued in this tab. No changes yet. Retry save when connected.'
+                : 'Save status unknown. Retry this confirmation to check or finish it once.'}
             </p>
           )}
-          {!online && (
-            <p className="noterow warn">Offline · keep editing here and retry when connected.</p>
-          )}
+          {!online && !retry && (page === 'home' && !result && !draft.text && !draft.sale.items.length
+            ? <OfflineNotes shop={shop.shopId} />
+            : <p className="noterow warn">Offline · keep editing here and retry when connected.</p>)}
           {lost && <p className="error">This browser couldn’t save drafts. Keep this tab open.</p>}
           {notice && (
             <div role="alert" className="alert">
@@ -740,6 +765,15 @@ export function Counter({
                   ))}
                 </div>
               )}
+              {result.window && (
+                <p className="small">
+                  {result.window.start} – {result.window.end} · IST
+                  {result.window.includesToday && <> · {t('Includes today so far')}</>}
+                  {result.window.recorded < result.window.days && (
+                    <> · {t('Recorded days')} {result.window.recorded}/{result.window.days}</>
+                  )}
+                </p>
+              )}
               {result.insight && <ReportVisual insight={result.insight} />}
               <div role={result.kind === 'clarify' ? 'alert' : undefined}>
                 {result.form && <TurnForm key={result.receipt ?? result.field} form={result.form} busy={busy} send={value => void review(value, active(current.current), false, null, false, result.field)} />}
@@ -786,6 +820,20 @@ export function Counter({
                   )
                 })}
               </div>
+              {result.kind === 'choose' && result.ticket && result.choiceText && (
+                <div className="choose-product" role="group" aria-label={t('Which product?')}>
+                  {result.options?.map((option) => (
+                    <Entry
+                      key={option.id}
+                      icon="receipt"
+                      title={t(option.name)}
+                      description={t(option.unit)}
+                      onClick={() => review(result.choiceText!, active(current.current), false,
+                        result.inputLang, false, undefined, { ticket: result.ticket!, item: option.id })}
+                    />
+                  ))}
+                </div>
+              )}
               {result.guide && (
                 <button className="link" disabled={busy} onClick={() => editGuidedProduct(result.guide)}>
                   {t('Edit')} · {t('New item')}
@@ -843,6 +891,7 @@ export function Counter({
                   {t('Try a different answer')}
                 </button>
               )}
+              {result.translationFallback && <p className="noterow warn">Translation unavailable · Showing English</p>}
               {result.original && (
                 <details className="activity">
                   <summary>English</summary>
@@ -879,7 +928,7 @@ export function Counter({
                     {t('Edit')}
                   </button>
                 )}
-                <button className="action" disabled={busy || recording || transcribing !== undefined} onClick={confirm}>
+                <button className="action" disabled={busy || recording || transcribing !== undefined || (retry && !online)} onClick={confirm}>
                   <Icon name="tick" size={18} />
                   {retry ? (busy ? 'Saving…' : 'Retry save') : english ? 'Confirm' : t('Save')}
                 </button>
@@ -898,7 +947,7 @@ export function Counter({
                 </button>
               </>
             ) : shortcut && (
-              <button className="action" onClick={() => open(shortcut, undefined, result.period)}>
+              <button className="action" onClick={() => open(shortcut, undefined, result.period === 'week' || result.period === 'month' ? result.period : undefined)}>
                 {t(shortcut === 'orders' ? 'Orders' : 'Missing items')}
               </button>
             )}
@@ -918,28 +967,26 @@ export function Counter({
               {t(text)}
             </button>
           ))}
-          {shop.demo && (
-            <button
-              className="order-tab"
-              aria-label="Orders"
-              title={incoming ? incoming + ' awaiting acceptance' : 'Orders'}
-              aria-current={visitingOrders ? 'page' : undefined}
-              onClick={() => open('orders')}
-            >
-              <span className="navmark">
-                <Icon name="basket" size={23} />
-                {incoming > 0 && (
-                  <b
-                    role="status"
-                    aria-label={incoming === 1 ? '1 new order' : incoming + ' new orders'}
-                  >
-                    {incoming}
-                  </b>
-                )}
-              </span>
-              {t('Orders')}
-            </button>
-          )}
+          <button
+            className="order-tab"
+            aria-label="Orders"
+            title={incoming ? incoming + ' awaiting acceptance' : 'Orders'}
+            aria-current={visitingOrders ? 'page' : undefined}
+            onClick={() => open('orders')}
+          >
+            <span className="navmark">
+              <Icon name="basket" size={23} />
+              {incoming > 0 && (
+                <b
+                  role="status"
+                  aria-label={incoming === 1 ? '1 new order' : incoming + ' new orders'}
+                >
+                  {incoming}
+                </b>
+              )}
+            </span>
+            {t('Orders')}
+          </button>
         </nav>
       </div>
     </CounterContext.Provider>
