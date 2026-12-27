@@ -212,7 +212,7 @@ def command(turn, public, day, previous, resolve=None):
                 ):
                     local = resolve(("buy",))
                 return local or questions.clarify(
-                    "Say “received 5 milk” to add stock, “set stock of milk to 5” for a count, or “buy 5 milk” for the list."
+                    "Did you receive stock, count the stock on hand, or want to add an item to your buy list?"
                 )
             if re.match(r"^(?:sell|bill|set|update|change|watch) ", text) and text != raw:
                 local = language._parse(wording, cat)
@@ -271,13 +271,43 @@ def select(turn: Plan, text, public, db, shop_id, interpreter):
 def record_report(result, route, turn, text, action, db, shop_id, key):
     result["route"] = route
     activity.route(route)
+    if turn.context or turn.history or turn.draft or result.get("kind") != "answer":
+        return
     if route != "model" or re.search(
         r"\b(?:it|that|those|them|same|these)\b|^(?:and |what about |how about )", text
     ):
         return
     try:
+        if not _corroborated(text, action):
+            return
         rule = learning.suggest(db, shop_id, text, key, action, turn.inputLang or turn.lang)
         if rule:
             result["suggestion"] = rule
     except Exception:
         logging.warning("Could not save a question suggestion")
+
+
+def _corroborated(text, action):
+    """A model proposal alone never qualifies as a reusable, standalone selection."""
+    if action.get("item") or action.get("scope") or action.get("horizon"):
+        return False
+    from app.reports.grounding import explicit_period
+
+    raw = questions.clean(text)
+    default = "week" if action["topic"] in {"top", "slow", "unsold", "highest_profit", "lowest_profit", "requests"} else "day"
+    if (explicit_period(raw) or default) != action.get("period", "day"):
+        return False
+    metric = questions._metric(raw)
+    if metric is None and re.search(r"\btypical\b", raw):
+        metric = questions._metric(re.sub(r"\btypical\b", "average", raw))
+    if metric:
+        return metric == action["topic"] and action.get("view", "auto") == "auto"
+    if questions.uncertain(raw, action):
+        return False
+    independent = questions.local(raw, language.Catalog([], []), True, language._query_item)
+    return bool(
+        independent
+        and independent.get("type") == "query"
+        and independent["topic"] == action["topic"]
+        and independent.get("view", "auto") == action.get("view", "auto")
+    )
