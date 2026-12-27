@@ -339,7 +339,17 @@ function ProductDetails({ item: p }: { item: Product }) {
       </div>
       <DataRow label={t('Stock')}>{p.qty}</DataRow>
       {Boolean(p.reserved) && <DataRow label="Reserved for pickup">{p.reserved}</DataRow>}
-      <DataRow label="Unit cost">{p.costKnown ? money(p.cost) : 'Unknown'}</DataRow>
+      <DataRow label={t('Unit cost')}>{p.costKnown ? money(p.cost) : t('Unknown')}</DataRow>
+      <DataRow label={t('Profit per unit')}>
+        {p.costKnown ? (
+          `${money(Math.round((p.price - p.cost) * 100) / 100)}` +
+          (p.price > 0 ? ` · ${Math.round(((p.price - p.cost) / p.price) * 100)}%` : '')
+        ) : (
+          <button className="link" type="button" onClick={() => open('edit', p.id)}>
+            {t('Add the unit cost to see profit')}
+          </button>
+        )}
+      </DataRow>
       {p.aliases.length > 0 && <DataRow label="Also called">{p.aliases.join(', ')}</DataRow>}
       <div className="actionrow">
         <button className="action" onClick={() => open('receive', p.id)}>
