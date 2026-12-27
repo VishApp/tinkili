@@ -156,10 +156,12 @@ function GroceryShop({
   const [wording, remember] = useState<string>()
   const replacement = useRef<HTMLDialogElement>(null)
   const [quote, review] = useState<Quote>()
+  const [pickupName, setPickupName] = useState('')
   const [query, search] = useState<Search>(initial ?? { text: '' })
   const [voiceError, warn] = useState('')
   const { busy } = control
   const products = board.products
+  const availableCount = products.filter((p) => p.qty).length
   const subtotal =
     cart.reduce(
       (sum, l) =>
@@ -273,7 +275,11 @@ function GroceryShop({
   }
   async function place() {
     if (!quote) return
-    const response = await control.submit('order', undefined, { quote, wording })
+    const response = await control.submit('order', undefined, {
+      quote,
+      wording,
+      pickupName: pickupName.trim() || undefined,
+    })
     if (response) {
       change([])
       show('tracking')
@@ -310,10 +316,22 @@ function GroceryShop({
         </div>
       )}
       {quote && (
-        <p className="order-explanation">
-          {board.store} · {t(board.customer)} · {t('Pay after the shop accepts.')}
-          {linked && ' ' + t('Use this browser to retrieve your order and PIN.')}
-        </p>
+        <>
+          <p className="order-explanation">
+            {board.store} · {t('Pay after the shop accepts.')}
+            {linked && ' ' + t('Use this browser to retrieve your order and PIN.')}
+          </p>
+          <label className="pickup-name">
+            {t('Pickup name (optional)')}
+            <input
+              autoComplete="name"
+              maxLength={60}
+              placeholder={board.customer}
+              value={pickupName}
+              onChange={(event) => setPickupName(event.target.value)}
+            />
+          </label>
+        </>
       )}
       {!cart.length ? (
         <div className="empty-basket">
@@ -460,7 +478,7 @@ function GroceryShop({
                 </span>
                 <h1>{board.store}</h1>
                 <p>
-                  {products.filter((p) => p.qty).length} {t('items')}
+                  {availableCount} {t(availableCount === 1 ? 'item' : 'items')}
                 </p>
               </div>
               <StorePhoto store={board.storeKey} />
@@ -633,7 +651,7 @@ function Store({ go, linked, browseStores, initial, visit }: StoreProps) {
 }
 
 function routeStore() {
-  const key = location.hash.match(/^#customer\/(lakshmi|daily|green|nila)$/)?.[1]
+  const key = location.hash.match(/^#customer\/([a-z0-9][a-z0-9_-]{0,63})$/)?.[1]
   if (key) setStore(key)
   return key
 }
