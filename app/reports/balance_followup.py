@@ -68,15 +68,13 @@ def parse(raw):
         "",
         text,
     )
-    text = re.sub(r" (?:please|again|once more)$", "", text)
+    text = re.sub(r" (?:please|again|once more|exactly)$", "", text)
     text = re.sub(r"^(what (?:is|was|were|are)) like ", r"\1 ", text)
     group = r"(?:all )?(?:(?:my|our|the) )?"
     if re.fullmatch(rf"how much do {group}customers owe(?: us| me)?(?: in total)?", text):
         return "group", "customer"
     if re.fullmatch(rf"how much do (?:i|we) owe {group}suppliers(?: in total)?", text):
         return "group", "supplier"
-    if re.fullmatch(r"who wants (?:me|us) (?:the )?money", text):
-        return "direction", None
     for role, choices in (
         (
             "customer",
@@ -103,6 +101,9 @@ def parse(raw):
     ):
         if re.fullmatch(pattern, text):
             return kind, None
+    selection = re.fullmatch(r"(?:how much|what) (?:does|do) (.+?) owe(?: me| us)?", text)
+    if selection:
+        text = selection[1]
     match = re.fullmatch(
         rf"(?:what about |how about |details (?:of|for) |എന്നാൽ |അപ്പോൾ )?(?:the )?"
         rf"({_ORD}|(?:number )?\d{{1,3}}(?:st|nd|rd|th)?)"
@@ -187,8 +188,8 @@ def named(text):
     )
     text = re.sub(r"^(?:please )?(?:(?:can|could) you )?(?:tell me |show me |give me )?", "", text)
     patterns = (
-        ("customer", r"how much (?:does|do) (.+?) owe(?: me| us)?"),
-        ("supplier", r"how much do (?:i|we) owe (.+?)"),
+        ("customer", r"(?:how much|what) (?:does|do) (.+?) owe(?: me| us)?"),
+        ("supplier", r"(?:how much|what) do (?:i|we) owe (.+?)"),
         ("customer", r"(.+?) owes? (?:me|us) how much"),
         (
             "customer",
@@ -246,7 +247,7 @@ def direction_conflict(text, scope):
     ):
         return scope != "supplier"
     if re.search(
-        r"\bcustomer\b|\b(?:they|he|she) (?:owe|(?:need to )?pay)\b|\bowe (?:me|us)\b|"
+        r"\bcustomer\b|\b(?:they|he|she) (?:owe|(?:need to )?pay)\b|\bowes? (?:me|us)\b|"
         r"തരാനു|കിട്ടാനു|തരേണ്ടത്|തരും|ग्राहक|उनसे .*लेना",
         text,
     ):
