@@ -254,3 +254,21 @@ def test_a_delivery_with_an_unsaid_count_asks_for_it_and_takes_the_answer(api, m
         review = reply.raise_for_status().json()
         assert review["kind"] == "review" and review["action"] == dict(type="receive", item="oil", qty=qty)
     assert proposals == ["Add some oil 500 ml"] * 2 + ["Add a little oil 500 ml"]
+
+
+@MODEL
+def test_a_rejected_proposal_records_its_shape_and_check_but_no_values(api, monkeypatch):
+    from app.platform import activity
+
+    def extract(data, *args):
+        data["extracted"] = True
+        return dict(type="buy", item="Coconut oil 500ml", qty=7, cost=4500)
+
+    monkeypatch.setattr(planner, "extract", extract)
+    sid = api.get("/api/shop").json()["shopId"]
+    reply = api.post("/api/plan", json={"text": "Bought some oil", "revision": 0})
+    assert reply.json()["kind"] == "clarify"
+    row = next(r for r in activity.recent(main.app.state.db, sid) if r["id"] == reply.headers["x-tinkili-event"])
+    assert row["proposal"] == {"type": "buy", "fields": ["cost", "item", "qty"]}
+    assert row["check"].startswith("turn.interpret:")
+    assert not any(value in str(row) for value in ("Coconut", "oil", "4500", "Bought"))
