@@ -74,7 +74,7 @@ def list_shops(db, cursor=None, limit=30):
     while True:
         size = limit + 1 - len(shops)
         rows = db._shop_page(after, size)
-        for shop_id, doc in rows:
+        for shop_id, doc in db._hydrate(rows):
             if not SHOP_ID.fullmatch(shop_id) or ("expiresAt" in doc and doc["expiresAt"] <= now):
                 continue
             if len(shops) == limit:
