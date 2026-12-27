@@ -240,3 +240,21 @@ def test_a_different_pack_size_is_never_mapped_to_the_stocked_pack(monkeypatch):
     raw = {"type": "receive", "item": "Ochre paint 250ml", "qty": 1, "unit": "litre"}
     with pytest.raises(ValueError, match="stocks Ochre paint 250ml, not a 1l pack"):
         turn._receive(raw, cat, "add matt ochre 1 litre to stock", DAY, None)
+
+
+@pytest.mark.parametrize(
+    ("text", "raw", "expected"),
+    [
+        ("Add some ochre 250 ml", {"qty": 250, "unit": "ml"}, {"item": "ochre"}),
+        ("Add some ochre 250 ml", {"qty": 250}, {"item": "ochre"}),
+        ("Add some ochre", {"qty": 1, "unit": "tin"}, {"item": "ochre"}),
+        ("250 tins of ochre 250 ml came", {"qty": 250}, {"item": "ochre", "qty": 250}),
+    ],
+)
+def test_a_quantity_that_is_only_the_pack_size_is_asked_for(monkeypatch, text, raw, expected):
+    from app.assistant import turn
+
+    monkeypatch.setattr(language, "_today", lambda: date.fromisoformat(DAY))
+    cat = language.Catalog([dict(id="ochre", name="Ochre paint 250ml", unit="tin", aliases=["ochre"])], [])
+    action = turn._receive({"type": "receive", "item": "Ochre paint 250ml", **raw}, cat, text, DAY, None)
+    assert action == {"type": "receive", **expected}
