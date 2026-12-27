@@ -12,7 +12,11 @@ from fastapi import HTTPException
 from app.assistant import questions
 from app.platform import store
 from app.platform.administration import SHOP_ID
+from app.reports.grounding import reusable
+from app.reports.windows import LABEL
 from app.shop.domain import norm
+
+from .memory_key import signing_key
 
 LIMIT = 50
 LIFETIME = timedelta(days=30)
@@ -31,7 +35,7 @@ def _valid(recipe):
     topic = recipe.get("topic")
     if not isinstance(topic, str) or topic not in questions.TOPICS:
         return False
-    if recipe.get("period", "day") not in ("day", "week", "month", "yesterday"):
+    if recipe.get("period", "day") not in tuple(LABEL):
         return False
     if recipe.get("view", "auto") not in ("auto", "compare", "trend", "breakdown"):
         return False
@@ -55,7 +59,9 @@ def _fingerprint(shop, text, key):
     text = " ".join(unicodedata.normalize("NFC", text.casefold()).split()).rstrip(" .?!।")
     if not text:
         return None
-    secret = hmac.digest(key.encode(), b"tinkili:learning:v1:" + shop.encode(), "sha256")
+    secret = hmac.digest(
+        signing_key(key).encode(), b"tinkili:learning:v1:" + shop.encode(), "sha256"
+    )
     return hmac.digest(secret, text.encode(), "sha256").hex()
 
 
@@ -85,7 +91,7 @@ def lookup(db, shop_id, text, key):
         for rule in rules:
             if rule["fingerprint"] == fingerprint and rule["status"] == "approved":
                 recipe = rule["recipe"]
-                return recipe if _valid(recipe) else None
+                return recipe if _valid(recipe) and reusable(text, recipe) else None
 
     return _update(db, shop_id, find)
 
@@ -93,7 +99,7 @@ def lookup(db, shop_id, text, key):
 def suggest(db, shop_id, text, key, recipe, lang):
     from app.assistant.sarvam import LANGUAGES
 
-    if not _valid(recipe):
+    if not _valid(recipe) or not reusable(text, recipe):
         return None
     fingerprint = _fingerprint(shop_id, text, key)
     if not fingerprint:
@@ -213,3 +219,31 @@ def moderate(db, shop_id, id, status, actor, topic=None):
         return _public(rules)
 
     return _update(db, shop_id, change)
+
+
+def _merchant_view(rules):
+    fields = ("id", "topic", "period", "view", "lang", "hasItem", "expiresAt")
+    return {
+        "rules": [
+            {key: row[key] for key in fields}
+            for row in _public(rules)["rules"]
+            if row["status"] == "approved"
+        ]
+    }
+
+
+def merchant_rules(db, shop_id):
+    return _update(db, shop_id, lambda rules, now: _merchant_view(rules))
+
+
+def forget(db, shop_id, rule_id):
+    """Owners can forget a saved selection. An operator block is never removed here."""
+
+    def remove(rules, now):
+        rule = next((r for r in rules if r["id"] == rule_id and r["status"] == "approved"), None)
+        if rule is None:
+            raise HTTPException(404, "This saved calculation is unavailable.")
+        rules.remove(rule)
+        return _merchant_view(rules)
+
+    return _update(db, shop_id, remove)
