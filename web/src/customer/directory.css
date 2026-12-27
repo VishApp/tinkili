@@ -152,7 +152,13 @@
   border-radius: 17px;
   flex: none;
 }
-.store-photo::before {
+.store-photo.photo-owner {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #3e397d, #6561c6);
+  color: white;
+}
+.store-photo:not(.photo-owner)::before {
   content: '';
   position: absolute;
   left: 50%;
@@ -563,6 +569,9 @@
   inset: 0;
   border-radius: 0;
   z-index: -2;
+}
+#market .shop-hero .photo-owner svg {
+  display: none;
 }
 #market .shop-hero:after {
   content: '';
