@@ -22,6 +22,16 @@ try {
   page.on('request', (r) => {
     if (r.url().includes('/api/voice')) sent++
   })
+  if (process.env.MIC_UI_ONLY === '1') {
+    console.log('UI simulation only. Override the voice capability flag and block all voice uploads.')
+    await page.route('**/api/shop', async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      assert.equal(data.demo, true)
+      await route.fulfill({response, json: {...data, voice: true}})
+    })
+    await page.route('**/api/voice**', route => route.abort())
+  }
   await page.context().grantPermissions([], { origin })
   await page.goto(origin)
   await page.getByRole('button', { name: 'Open counter', exact: true }).click()
