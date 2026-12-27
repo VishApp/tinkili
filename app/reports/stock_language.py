@@ -2,7 +2,10 @@
 
 from app.assistant.lexicon import LABELS
 from app.reports import analysis_reports, item_sales
+from app.reports.windows import LABELS as WINDOW_LABELS
+from app.reports.windows import bounds, comparison
 from app.shop.domain import available, day_after, forecast, product, rs
+from app.shop.locations import product_labels
 
 _UNITS = {
     "pack": ("പാക്കറ്റ്", "पैकेट"),
@@ -15,19 +18,18 @@ _UNITS = {
     "litre": ("ലിറ്റർ", "लीटर"),
     "dozen": ("ഡസൻ", "दर्जन"),
 }
-_WHEN = {
-    "day": ("ഇന്ന്", "आज"),
-    "week": ("കഴിഞ്ഞ 7 ദിവസം", "पिछले 7 दिन"),
-    "month": ("കഴിഞ്ഞ 30 ദിവസം", "पिछले 30 दिन"),
-    "yesterday": ("ഇന്നലെ", "कल"),
-}
 
 
-def _name(label, ml):
-    # Translate only exact standard labels. Preserve brands, pack sizes and store-specific names.
-    if label in LABELS["en"][:3]:
-        return LABELS["ml" if ml else "hi"][LABELS["en"].index(label)]
-    return label
+def _name(pack, ml):
+    # A UI translation is not proof of product identity. Only use a label published
+    # for this SKU by this catalogue and keep merchant brand names unchanged.
+    name = pack["name"]
+    terms = product_labels(pack)
+    if terms and name in LABELS["en"]:
+        local = LABELS["ml" if ml else "hi"][LABELS["en"].index(name)]
+        if local in terms:
+            return local
+    return name
 
 
 def format_amount(n, unit, ml):
@@ -43,7 +45,7 @@ def _stock(packs, day, ml, out):
         qty = available(pack, day)
         if out and qty:
             continue
-        name = _name(pack["name"], ml)
+        name = _name(pack, ml)
         amount = format_amount(qty, pack["unit"], ml)
         if out:
             lines.append(f"{name} · {amount}")
@@ -70,7 +72,7 @@ def _stock_readout(title, packs, day, code):
         if code == "en":
             lines.append(f"{pack['name']}, {item_sales._amount(pack['unit'], qty)}")
         else:
-            lines.append(f"{_name(pack['name'], ml)}, {format_amount(qty, pack['unit'], ml)}")
+            lines.append(f"{_name(pack, ml)}, {format_amount(qty, pack['unit'], ml)}")
     text = ". ".join(lines) + "."
     if len(text) <= 320:
         return text
@@ -81,12 +83,13 @@ def _stock_readout(title, packs, day, code):
     return f"{len(packs)} में से {stocked} सामान स्टॉक में हैं। मात्रा जानने के लिए सामान का नाम बताएं।"
 
 
-def _inventory(rows, span, ml):
+def _inventory(rows, span, ml, shop):
+    names = {p["name"]: _name(p, ml) for p in shop["products"].values()}
     title = "സ്റ്റോക്കും വാങ്ങേണ്ട സാധനങ്ങളും" if ml else "स्टॉक और खरीदारी"
     stocked = sum(r["available"] > 0 for r in rows)
     if len(rows) == 1:
         row = rows[0]
-        name = _name(row["name"], ml)
+        name = names[row["name"]]
         amount = format_amount(row["available"], row["unit"], ml)
         summary = f"{name} · {amount} ലഭ്യമാണ്." if ml else f"{name} · {amount} उपलब्ध हैं।"
     else:
@@ -98,7 +101,7 @@ def _inventory(rows, span, ml):
     needed = [r for r in rows if r["buy"]]
     if needed:
         picks = ", ".join(
-            f"{_name(r['name'], ml)} {format_amount(r['buy'], r['unit'], ml)}" for r in needed[:3]
+            f"{names[r['name']]} {format_amount(r['buy'], r['unit'], ml)}" for r in needed[:3]
         )
         extra = len(needed) - 3
         if extra > 0:
@@ -139,7 +142,7 @@ def _restock(shop, packs, day, span, ml):
     missing = []
     for pack in packs:
         days, sold, target = forecast(shop, pack, day, span)
-        name = _name(pack["name"], ml)
+        name = _name(pack, ml)
         if target is None:
             missing.append(name)
             continue
@@ -198,11 +201,11 @@ def _restock(shop, packs, day, span, ml):
 
 def _units(plan, shop, action, day, ml):
     period = action.get("period", "day")
-    when = _WHEN[period][0 if ml else 1]
+    when = WINDOW_LABELS[period][1 if ml else 2]
     if plan.get("insight", {}).get("kind") == "units":
         insight = plan["insight"]
         amount = format_amount(insight["sold"], insight["unit"], ml)
-        name = _name(insight["product"], ml)
+        name = _name(shop["products"][insight["item"]], ml)
         title = f"{name} · {amount} വിറ്റു" if ml else f"{name} की बिक्री · {amount}"
         return title, [
             f"{when} · സ്ഥിരീകരിച്ച വിൽപ്പനയും കൈമാറിയ ഓർഡറുകളും മാത്രം."
@@ -213,9 +216,11 @@ def _units(plan, shop, action, day, ml):
     pack = product(shop, action["item"]) if action.get("item") else None
     title = "വിറ്റ എണ്ണം" if ml else "बिकी हुई इकाइयाँ"
     if pack:
-        title = _name(pack["name"], ml) + " · " + title
-    span = analysis_reports.SPANS[period]
-    end = day_after(day, -1) if period == "yesterday" else day
+        title = _name(pack, ml) + " · " + title
+    if action.get("view") == "compare":
+        end, prior, span = comparison(day, period)
+    else:
+        end, span = bounds(day, period)
 
     def window(last):
         dates = [day_after(last, -i) for i in range(span)]
@@ -228,11 +233,13 @@ def _units(plan, shop, action, day, ml):
     current, days = window(end)
     lines = [f"{when} · {current}"]
     if action.get("view") == "compare":
-        previous, before = window(day_after(end, -span))
+        previous, before = window(prior)
         label = f"അതിന് മുമ്പത്തെ {span} ദിവസം" if ml else f"उससे पहले के {span} दिन"
         if period == "day":
             label = "ഇന്നലെ" if ml else "कल"
         lines.append(f"{label} · {previous}")
+        if period not in ("day", "yesterday"):
+            lines.extend(f"{day_after(dt, 1 - span)} – {dt}" for dt in (end, prior))
         if days != span or before != span:
             lines.append("ഭാഗിക കണക്കുകൾ മാത്രം." if ml else "रिकॉर्ड अधूरा है।")
         else:
@@ -272,7 +279,12 @@ def localize(plan, lang, shop, action, day):
         readout = _stock_readout(plan["title"], shop["products"].values(), day, code)
         return {**plan, "readout": readout}
     if code not in {"ml", "hi", "hinglish"} or topic not in {
-        "stock", "out", "inventory", "restock", "units", "units_total"
+        "stock",
+        "out",
+        "inventory",
+        "restock",
+        "units",
+        "units_total",
     }:
         return plan
     ml = code == "ml"
@@ -285,7 +297,7 @@ def localize(plan, lang, shop, action, day):
         title = "സ്റ്റോക്ക്" if ml else "स्टॉक"
         lines = ["ആദ്യം സ്റ്റോക്കിൽ ഒരു സാധനം ചേർക്കൂ." if ml else "पहले स्टॉक में सामान जोड़ें।"]
     elif topic == "inventory":
-        title, lines = _inventory(plan["stockRows"], span, ml)
+        title, lines = _inventory(plan["stockRows"], span, ml, shop)
     else:
         packs = (
             [product(shop, action["item"])]
