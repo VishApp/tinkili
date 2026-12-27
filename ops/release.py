@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -35,7 +36,11 @@ REQUIRED = {"GOOGLE_CLOUD_PROJECT", "FIREBASE_API_KEY", "FIREBASE_APP_ID", "FIRE
 OPTIONAL = {"TINKILI_OWNER_EMAILS"}
 
 
-def config(path):
+def config(path, *, require_owners=False):
+    if not __package__:
+        sys.path.insert(0, str(ROOT))
+    from app.platform.owners import allowlist
+
     settings = json.loads(path.read_text())
     if (
         not isinstance(settings, dict)
@@ -54,6 +59,12 @@ def config(path):
             raise ValueError(f"Fill in {k} first.")
     if not re.fullmatch("[a-z][a-z0-9-]{4,28}[a-z0-9]", settings["GOOGLE_CLOUD_PROJECT"]):
         raise ValueError("Check the dedicated project ID.")
+    try:
+        owners = allowlist(settings.get("TINKILI_OWNER_EMAILS", ""))
+    except RuntimeError as exc:
+        raise ValueError(str(exc)) from exc
+    if require_owners and not owners:
+        raise ValueError("No persistent owners configured. Check TINKILI_OWNER_EMAILS.")
     return {**settings, "TINKILI_MODE": "cloud"}
 
 
@@ -87,7 +98,9 @@ def preflight():
     )
 
 
-def command(settings, version, env_file, checkout_version=None):
+def command(
+    settings, version, env_file, checkout_version=None, *, memory_version=None, webhook_version=None
+):
     project = settings["GOOGLE_CLOUD_PROJECT"]
     if not re.fullmatch("[1-9][0-9]*", version):
         raise ValueError("Enter the numeric version of the tinkili-sarvam secret.")
@@ -101,7 +114,17 @@ def command(settings, version, env_file, checkout_version=None):
                 f"RAZORPAY_TEST_KEY_SECRET=tinkili-razorpay-test-secret:{checkout_version}",
             ]
         )
-    return [
+    if webhook_version is not None and checkout_version is None:
+        raise ValueError("Test webhook requires --razorpay-test-version.")
+    for number, binding in (
+        (memory_version, "TINKILI_MEMORY_KEY=tinkili-memory-key"),
+        (webhook_version, "RAZORPAY_TEST_WEBHOOK_SECRET=tinkili-razorpay-test-webhook"),
+    ):
+        if number is not None:
+            if not re.fullmatch("[1-9][0-9]*", number):
+                raise ValueError(f"Use a numeric version for {binding.split('=')[0]}.")
+            secrets.append(f"{binding}:{number}")
+    cmd = [
         "gcloud",
         "run",
         "deploy",
@@ -119,8 +142,13 @@ def command(settings, version, env_file, checkout_version=None):
         "--memory=1Gi",
         "--cpu=1",
         f"--env-vars-file={env_file}",
-        "--set-secrets=" + ",".join(secrets),
+        "--update-secrets=" + ",".join(secrets),
     ]
+    if checkout_version is None:
+        cmd.append(
+            "--remove-secrets=RAZORPAY_TEST_KEY_ID,RAZORPAY_TEST_KEY_SECRET,RAZORPAY_TEST_WEBHOOK_SECRET"
+        )
+    return cmd
 
 
 def main():
@@ -128,19 +156,46 @@ def main():
     parser.add_argument("--config", type=Path)
     parser.add_argument("--secret-version", default="1")
     parser.add_argument("--razorpay-test-version")
+    parser.add_argument("--memory-key-version")
+    parser.add_argument("--razorpay-webhook-version")
+    parser.add_argument("--require-owners", action="store_true")
     parser.add_argument("--deploy-to", metavar="PROJECT_ID")
     opts = parser.parse_args()
     preflight()
     if not opts.config:
-        if opts.deploy_to:
-            parser.error("--deploy-to requires --config")
+        if any(
+            (
+                opts.deploy_to,
+                opts.require_owners,
+                opts.memory_key_version,
+                opts.razorpay_webhook_version,
+                opts.razorpay_test_version,
+            )
+        ):
+            parser.error("Provide --config to check a release configuration.")
         print("Preflight only. No cloud resources changed.")
         return
-    settings = config(opts.config)
+    if opts.deploy_to and not opts.memory_key_version:
+        parser.error(
+            "Deploying needs --memory-key-version: without a shared key, learned names, "
+            "report rules and product-choice tickets stop matching across instances."
+        )
+    settings = config(opts.config, require_owners=opts.require_owners)
+    if not opts.memory_key_version:
+        print("Shared memory key binding unchanged. Persistence across instances unverified.")
+    if opts.razorpay_test_version and not opts.razorpay_webhook_version:
+        print("Test webhook binding unchanged. Callback delivery unverified.")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "runtime.yaml"
         path.write_text(json.dumps(settings))
-        cmd = command(settings, opts.secret_version, path, opts.razorpay_test_version)
+        cmd = command(
+            settings,
+            opts.secret_version,
+            path,
+            opts.razorpay_test_version,
+            memory_version=opts.memory_key_version,
+            webhook_version=opts.razorpay_webhook_version,
+        )
         if opts.deploy_to is None:
             print("Dry run for", settings["GOOGLE_CLOUD_PROJECT"], "in asia-south1. No deployment.")
             return
