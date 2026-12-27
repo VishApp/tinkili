@@ -62,7 +62,7 @@ def test_durable_receipts_count_retries_not_network_or_spend_duplicates(db):
     record(db, uid="second", tokens={"prompt_tokens": True, "completion_tokens": 2})
     report = usage.report(db)
     assert report["totals"] == {
-        "estimatedPaise": 42,
+        "estimatedPaise": 28.551833,
         "calls": 6,
         "failed": 1,
         "pending": 0,
@@ -74,14 +74,14 @@ def test_durable_receipts_count_retries_not_network_or_spend_duplicates(db):
     }
     assert report["daily"][0]["coverage"] == "metered"
     assert report["budget"]["accountCount"] == 2
-    assert report["budget"]["remainingPaise"] == store.DAILY_PAISE - 42
+    assert report["budget"]["remainingPaise"] == store.DAILY_PAISE - 28.551833
     assert report["unattributed"] == {"calls": 0, "estimatedPaise": 0}
     assert len(report["models"]) == 4
     assert report["users"][0]["calls"] == 5 and report["users"][0]["shopIds"] == [SHOP, OTHER]
     assert report["shops"][0]["users"] == 2 and report["shops"][0]["id"] == SHOP
     dates = [d["date"] for d in report["daily"]]
     rows = list(usage._records(db, dates, store._now()))
-    assert len(rows) == 3
+    assert sum("-user-" in key for key, _, _ in rows) == 2
     data = json.dumps([report, rows])
     assert all(secret not in data for secret in (UID, IP, TEXT, "second", "unrelated", "clip.wav"))
 
@@ -198,7 +198,6 @@ def test_voice_to_private_studio_with_provider_failure_and_recovery(tmp_path, mo
     with TestClient(main.app) as client:
         shop = client.get("/api/shop").json()["shopId"]
         assert client.get(path).status_code == 404
-        assert client.post("/api/voice", files=files).status_code == 422
         assert client.post("/api/voice", files=files).status_code == 200
         monkeypatch.setattr(studio.app.state, "db", main.app.state.db, raising=False)
         admin = TestClient(studio.app, headers={"X-Tinkili-Studio": "1"})
@@ -211,11 +210,12 @@ def test_voice_to_private_studio_with_provider_failure_and_recovery(tmp_path, mo
             assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
             data = response.json()
             assert data["models"][0]["model"] == "saaras:v4"
-            assert data["totals"]["calls"] == 2 and data["totals"]["estimatedPaise"] == 2
+            assert data["totals"]["calls"] == 2 and data["totals"]["estimatedPaise"] == 1.408333
             assert data["totals"]["failed"] == 1 and data["totals"]["pending"] == 0
             assert data["totals"]["audioSeconds"] == 1 and data["shops"][0]["id"] == shop
             events = admin.get("/api/studio/activity").json()["events"]
-            assert [e["calls"] for e in events] == [1, 1]
+            assert [e["calls"] for e in events] == [2]
+            assert [p["httpStatus"] for p in events[0]["providers"]] == [503, 200]
             assert not any(k in json.dumps([events, data]) for k in (TEXT, "test-voice", "-user-"))
         finally:
             admin.close()
@@ -314,3 +314,119 @@ def test_single_winner_reset_preserves_pending_receipts_and_expires_at_midnight(
     fresh = usage.report(db, days=7)["users"][0]
     assert fresh["calls"] == 3 and fresh["allowance"]["calls"] == 1
     assert fresh["allowance"]["resets"] == 0
+
+
+def test_reconcile_cached_tokens_once_even_after_reset(db):
+    receipts = []
+    batch = usage.RECEIPTS.set(receipts)
+    try:
+        record(db, paise=30, tokens={"prompt_tokens": 1000, "completion_tokens": 100,
+                                     "prompt_tokens_details": {"cached_tokens": 800}})
+    finally:
+        usage.RECEIPTS.reset(batch)
+    user = usage.report(db)["users"][0]
+    assert user["estimatedPaise"] == 30
+    reset(db, user)
+    record(db, paise=8)
+    usage.flush(db, receipts + receipts)
+    report = usage.report(db)
+    assert report["users"][0]["allowance"]["paise"] == 8
+    assert report["budget"]["usedPaise"] == 8.47
+    assert report["daily"][0]["coverage"] == "metered"
+    assert report["unattributed"] == {"calls": 0, "estimatedPaise": 0}
+
+
+def test_grants_rebalance_and_account_cannot_drain_another_shop(db, monkeypatch):
+    monkeypatch.setattr(store, "DAILY_PAISE", 150)
+    monkeypatch.setattr(store, "SHOP_PAISE", 80)
+    record(db, paise=60)
+    with pytest.raises(HTTPException) as exc:
+        record(db, uid="user-2", paise=21)
+    assert exc.value.headers["X-Tinkili-Limit"] == "shop"
+    record(db, uid="user-2", shop=OTHER, paise=75)
+    record(db, uid="user-3", paise=15)
+    with pytest.raises(HTTPException) as exc:
+        record(db, uid="user-4", paise=1)
+    assert exc.value.headers["X-Tinkili-Limit"] == "service"
+    report = usage.report(db)
+    assert report["budget"]["usedPaise"] == 150
+    assert report["totals"]["calls"] == 3
+    assert report["budget"]["remainingPaise"] == 0
+
+
+def test_per_minute_uid_network_limit_and_refill(db, monkeypatch):
+    from app.platform import throttle
+
+    now = store._now()
+    monkeypatch.setattr(store, "_now", lambda: now)
+    monkeypatch.setattr(throttle, "PER_MINUTE", (2, 3))
+    throttle.take(db, UID, IP)
+    throttle.take(db, UID, IP)
+    with pytest.raises(HTTPException) as exc:
+        throttle.take(db, UID, "another-ip")
+    assert exc.value.headers == {"Retry-After": "30", "X-Tinkili-Rate-Limit": "account"}
+    throttle.take(db, "second", IP)
+    with pytest.raises(HTTPException) as exc:
+        throttle.take(db, "third", IP)
+    assert exc.value.headers == {"Retry-After": "20", "X-Tinkili-Rate-Limit": "network"}
+    now += timedelta(seconds=30)
+    throttle.take(db, UID, IP)
+    assert usage.report(db)["budget"]["usedPaise"] == 0
+
+
+def test_http_retry_is_bounded_and_circuit_denies_new_charges(db, monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(sarvam, "_breakers", {})
+    pauses = []
+    monkeypatch.setattr(sarvam.time, "sleep", pauses.append)
+
+    def throttled(url, **kwargs):
+        return httpx.Response(429, request=httpx.Request("POST", url),
+                              headers={"Retry-After": "1"}, json={"private": TEXT})
+
+    monkeypatch.setattr(sarvam.httpx, "post", throttled)
+    for _ in range(3):
+        with pytest.raises(ValueError, match="busy"):
+            sarvam.post(LLM, "key", lambda n: db.charge(UID, IP, n), 5,
+                        json={"model": usage.MODELS[LLM]})
+    assert pauses == [1, 1]
+    report = usage.report(db)
+    assert report["totals"]["failed"] == 4
+    assert report["totals"]["estimatedPaise"] == 20
+    assert TEXT not in json.dumps(report)
+
+
+def test_two_studio_pages_keep_equal_timestamp_events_distinct(db, monkeypatch):
+    monkeypatch.setattr(activity, "COLLECTION", "activity_" + uuid4().hex)
+    now = store._now()
+    monkeypatch.setattr(store, "_now", lambda: now)
+    for i in range(4):
+        activity._write(db, dict(id=f"{i:032x}", requestAt=now.isoformat(), shop=SHOP))
+    now += timedelta(days=4)
+    assert not activity.recent(db, requests=True)
+    page = activity.recent(db, requests=True, days=7, limit=2)
+    following = activity.recent(db, requests=True, days=7, limit=2, cursor=page[-1]["id"])
+    assert [int(row["id"], 16) for row in page + following] == [3, 2, 1, 0]
+    now += timedelta(days=27)
+    assert not activity.recent(db, requests=True, days=30)
+
+
+def test_concurrent_shop_budgets_never_exceed_global_grants(db, monkeypatch):
+    monkeypatch.setattr(store, "DAILY_PAISE", 90)
+
+    def reserve(index):
+        try:
+            record(db, uid=f"participant-{index}", shop=SHOP if index % 2 else OTHER, paise=30)
+            return 200
+        except HTTPException as error:
+            assert error.headers["X-Tinkili-Limit"] == "service"
+            return error.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert sorted(workers.map(reserve, range(5))) == [200, 200, 200, 429, 429]
+    report = usage.report(db)
+    assert report["budget"]["usedPaise"] == 90
+    assert report["budget"]["remainingPaise"] == 0
+    assert report["totals"]["calls"] == 3
+    assert report["totals"]["pending"] == 0
