@@ -150,6 +150,15 @@ def _receive(raw, cat, text, day, previous):
             labels.add(_reference(cat, label))
     if (labels and labels != {sku}) or (not labels and not previous):
         raise ValueError("Check the product name and pack. I couldn’t verify that match.")
+    # A pack size said with the product ("oil 500 ml") describes the product, not the quantity.
+    sizes = set(re.findall(language._SIZE, language.normalize(p["name"])))
+    for size in re.findall(language._SIZE, spoken) if sizes else ():
+        if size not in sizes:
+            raise ValueError(
+                f"This shop stocks {p['name']}, not a {size} pack. "
+                "If this is a new product, say “new product” with its name and size."
+            )
+        spoken, _ = remove_label(spoken, size)
     if any(code != shelf for code in _SHELF.findall(spoken)):
         raise ValueError("Check the shelf in Stock.")
     spoken = _SHELF.sub(" ", spoken)
