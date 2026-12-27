@@ -202,6 +202,8 @@ try {
   }
   assert.equal((await speak('When did milk arrive?')).kind, 'clarify')
   assert.equal((await speak('Was milk delivered?')).kind, 'clarify')
+  assert.equal(inputs.at(-1).context, undefined, 'A failed topic change must drop stale reports')
+  assert.equal(inputs.at(-1).history, undefined)
   const guide = await speak('Received milk')
   assert.equal(guide.kind, 'guide')
   assert(guide.receipt)
