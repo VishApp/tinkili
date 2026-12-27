@@ -222,3 +222,40 @@ def test_firebase_admin_offline_verification_and_revocation(api, cloud, monkeypa
     user["validSince"] = str(now + 10)
     assert client.get("/who", headers=forwarded).status_code == 401
     assert client.get("/who", headers=headers).status_code == 401
+
+
+def test_invalid_owner_configuration_never_enables_access(monkeypatch, cloud):
+    monkeypatch.setenv("TINKILI_OWNER_EMAILS", "*@example.org,not-an-address")
+    with pytest.raises(RuntimeError, match="Invalid TINKILI_OWNER_EMAILS"):
+        auth.config()
+
+
+def test_configured_counter_survives_new_sessions_without_exposing_a_second_owner(monkeypatch):
+    from app import main
+
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    monkeypatch.setenv("TINKILI_OWNER_EMAILS", "a@example.org,b@example.org")
+    claims = dict(uid="first", email="a@example.org", email_verified=True,
+                  firebase={"sign_in_provider": "google.com"})
+    now = store._now()
+    monkeypatch.setattr(store, "_now", lambda: now)
+    monkeypatch.setattr(auth, "_identify", lambda *_: auth._principal(claims, "127.0.0.1"))
+    with TestClient(main.app) as client:
+        shop = client.get("/api/shop").raise_for_status().json()
+        assert not shop["demo"] and not shop["products"]
+        draft = client.post("/api/plan", json={"revision": 0, "action": {
+            "type": "product", "name": "Juniper Sachet", "qty": 17, "price": 43,
+        }}).raise_for_status().json()
+        assert draft["kind"] == "review"
+        assert client.get("/api/shop").json()["products"] == []
+        client.post("/api/confirm", json={"token": draft["token"]}).raise_for_status()
+    store._open_local.cache_clear()
+    now += timedelta(days=31)
+    with TestClient(main.app) as fresh:
+        retained = fresh.get("/api/shop").raise_for_status().json()
+        assert retained["shopId"] == shop["shopId"]
+        assert retained["products"][0]["qty"] == 17
+        claims.update(uid="second", email="b@example.org")
+        second = fresh.get("/api/shop").raise_for_status().json()
+        assert second["shopId"] != shop["shopId"] and not second["products"]
+        assert fresh.get("/api/shop", headers={"X-Tinkili-Shop": shop["shopId"]}).status_code == 403
