@@ -414,3 +414,17 @@ def test_ai_limit_does_not_block_local_queries_lists_or_reviews(client, monkeypa
     assert [p["qty"] for p in comparison.json()["items"]] == [2, 1]
     review = plan(client, "1 bread")
     assert client.post("/api/confirm", json={"token": review["token"]}).status_code == 200
+
+
+def test_listen_reads_every_line_that_fits_and_says_when_some_stay_on_screen():
+    user = auth.Principal("test", "test", True, "judge", "testclient")
+    lines = ["Cash · ₹1,200", "UPI · ₹940", "Online · ₹0", "Credit · ₹200", "Gross profit · ₹412"]
+    short = spoken.offer({"kind": "answer", "title": "Today · 14 bills", "lines": lines}, "en", user, "test")
+    assert short["speech"]["text"] == (
+        "Today, 14 bills. Cash, ₹1,200. UPI, ₹940. Online, ₹0. Credit, ₹200. Gross profit, ₹412."
+    )
+    many = [f"Item {i} · {i} packs · ₹{i * 37}" for i in range(1, 30)]
+    long = spoken.offer({"kind": "answer", "title": "Top sellers", "lines": many}, "en", user, "test")
+    text = long["speech"]["text"]
+    assert len(text) <= spoken._LIMIT and text.startswith("Top sellers. Item 1, 1 packs, ₹37.")
+    assert text.endswith(" The rest is on screen.") and "Item 29" not in text
