@@ -1,4 +1,5 @@
 import type { Action, Sale, Plan, Shop } from './model'
+import { forgetCounter } from './counterSession'
 import type { FirebaseOptions } from '@firebase/app'
 
 export class CounterError extends Error {
@@ -18,6 +19,7 @@ type Config = {
   firebase?: FirebaseOptions
   appCheckKey?: string
   ownerEnabled?: boolean
+  spokenLanguages: string[]
 }
 type Identity = {
   headers: () => Promise<Record<string, string>>
@@ -30,12 +32,30 @@ let allowOwners = false
 export const ownerEnabled = () => allowOwners
 export async function account(login: boolean) {
   if (!cloud) return
+  forgetCounter()
   setStore('lakshmi')
   if (login) await cloud.owner()
   else await cloud.logout()
   location.reload()
 }
-async function identity(config: Config): Promise<Identity> {
+async function timed<T>(stage: string, operation: () => Promise<T>): Promise<T> {
+  const start = performance.now()
+  try {
+    return await operation()
+  } finally {
+    try {
+      const name = 'tinkili:' + stage
+      performance.clearMeasures?.(name)
+      performance.measure?.(name, { start })
+    } catch {
+      // Older browsers may only support named start marks.
+    }
+  }
+}
+
+type OpenIdentity = () => Promise<Identity>
+let checkInstance: import('@firebase/app-check').AppCheck | undefined
+async function prepareCloud(config: Config): Promise<OpenIdentity> {
   const [appModule, authModule, checkModule] = await Promise.all([
     import('@firebase/app'),
     import('@firebase/auth'),
@@ -44,32 +64,46 @@ async function identity(config: Config): Promise<Identity> {
   if (!config.firebase || !config.appCheckKey)
     throw new Error('Firebase configuration is incomplete.')
   const app = appModule.getApps()[0] || appModule.initializeApp(config.firebase)
-  const check = checkModule.initializeAppCheck(app, {
+  const check = (checkInstance ??= checkModule.initializeAppCheck(app, {
     provider: new checkModule.ReCaptchaEnterpriseProvider(config.appCheckKey),
     isTokenAutoRefreshEnabled: true,
-  })
+  }))
   const auth = authModule.getAuth(app)
-  await auth.authStateReady()
-  if (!auth.currentUser) await authModule.signInAnonymously(auth)
-  const session = auth.currentUser!
-  allowOwners = Boolean(config.ownerEnabled)
-  return {
-    headers: async () => {
-      if (auth.currentUser?.uid !== session.uid)
-        throw new Error('This account changed. Reload to reopen the shop.')
-      const [id, proof] = await Promise.all([session.getIdToken(), checkModule.getToken(check)])
-      return { 'X-Tinkili-Identity': 'Bearer ' + id, 'X-Firebase-AppCheck': proof.token }
-    },
-    owner: () => authModule.signInWithPopup(auth, new authModule.GoogleAuthProvider()),
-    logout: () => authModule.signOut(auth),
+  // Warm verification without creating an anonymous account on a passive visit.
+  const proofReady = timed('app-check', () => checkModule.getToken(check)).catch(() => null)
+  return async () => {
+    const signIn = async () => {
+      await auth.authStateReady()
+      if (!auth.currentUser) await authModule.signInAnonymously(auth)
+      if (!auth.currentUser) throw new Error('Please sign in to continue.')
+      return auth.currentUser
+    }
+    const [session] = await Promise.all([
+      timed('sign-in', signIn),
+      proofReady.then((proof) => proof ?? checkModule.getToken(check)),
+    ])
+    allowOwners = Boolean(config.ownerEnabled)
+    return {
+      headers: async () => {
+        if (auth.currentUser?.uid !== session.uid)
+          throw new Error('This account changed. Reload to reopen the shop.')
+        const [id, proof] = await Promise.all([session.getIdToken(), checkModule.getToken(check)])
+        if (auth.currentUser?.uid !== session.uid)
+          throw new Error('This account changed. Reload to reopen the shop.')
+        return { 'X-Tinkili-Identity': 'Bearer ' + id, 'X-Firebase-AppCheck': proof.token }
+      },
+      owner: () => authModule.signInWithPopup(auth, new authModule.GoogleAuthProvider()),
+      logout: () => authModule.signOut(auth),
+    }
   }
 }
 let catalogue = 'lakshmi'
 try {
   const stored = sessionStorage.getItem('tk-store')
-  if (stored && ['lakshmi', 'green', 'daily', 'nila'].includes(stored)) catalogue = stored
+  if (stored && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(stored)) catalogue = stored
 } catch {}
 export function setStore(key: string) {
+  if (catalogue !== key) forgetCounter()
   catalogue = key
   try {
     sessionStorage.setItem('tk-store', key)
@@ -122,14 +156,31 @@ export async function request<T>(path: string, body?: object, signal?: AbortSign
     )
   return result as T
 }
+let prepared: Promise<OpenIdentity | undefined> | undefined
 let identityReady: Promise<void> | undefined
+
+export const spokenLanguages = new Set<string>()
+
+export function prepareIdentity() {
+  return (prepared ??= timed('config', () => request<Config>('config'))
+    .then((config) => {
+      spokenLanguages.clear()
+      config.spokenLanguages?.forEach(code => spokenLanguages.add(code))
+      return config.mode === 'cloud' ? prepareCloud(config) : undefined
+    })
+    .catch((error) => {
+      prepared = undefined
+      throw error
+    }))
+}
 export function initIdentity(): Promise<void> {
-  return (identityReady ??= request<Config>('config')
-    .then(async (config) => {
-      if (config.mode === 'cloud' && !cloud) cloud = await identity(config)
+  return (identityReady ??= prepareIdentity()
+    .then(async (open) => {
+      if (open && !cloud) cloud = await open()
     })
     .catch((error) => {
       identityReady = undefined
+      prepared = undefined
       throw error
     }))
 }
@@ -147,6 +198,7 @@ function connectedShop() {
 }
 export const paired = () => !!connectedShop()
 export function savePairing(shopId: string) {
+  forgetCounter()
   sessionStorage.setItem(pairing, shopId)
 }
 export async function leaveDemo() {
@@ -160,7 +212,7 @@ export async function leaveDemo() {
 }
 export const listen = (speech: NonNullable<Plan['speech']>, signal: AbortSignal) =>
   request<{ audio: string }>('listen', speech, signal)
-export const refresh = () => request<Shop>('shop')
+export const refresh = () => timed('shop', () => request<Shop>('shop'))
 export const propose = (
   input: string | Action,
   lang: string,
@@ -175,6 +227,7 @@ export const propose = (
   signal?: AbortSignal,
   history?: object[],
   answerField?: Plan['field'],
+  pick?: { ticket: string; item: string },
 ) =>
   request<Plan>('plan', {
     lang: lang + '-IN',
@@ -186,6 +239,7 @@ export const propose = (
           reconsider,
           guide,
           answerField,
+          pick,
           receipt,
           draft,
           inputLang,
