@@ -3,7 +3,7 @@
 import re
 from datetime import date
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.assistant import language, sarvam
 from app.shop import domain, transactions
@@ -13,7 +13,7 @@ class Guide(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     name: str | None = Field(None, min_length=1, max_length=90)
     price: int | float | None = Field(None, gt=0, le=10_000_000)
-    qty: int | None = Field(None, ge=0, le=1_000_000)
+    qty: int | float | None = Field(None, ge=0, le=1_000_000)
     unit: str | None = Field(None, min_length=1, max_length=24)
     cost: int | float | None = Field(None, ge=0, le=10_000_000)
     expiry: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -34,6 +34,12 @@ class Guide(BaseModel):
         if value is not None:
             domain.money(value, zero=True)
         return value
+
+    @model_validator(mode="after")
+    def quantity_matches_unit(self):
+        if self.qty is not None:
+            self.qty = domain.quantity(self.qty, self.unit or "piece", True)
+        return self
 
     @field_validator("expiry")
     @classmethod
@@ -92,7 +98,10 @@ def _reply(state, lang, issue=None):
         prompt = copy["duplicate"] if issue == "duplicate" else copy[field]
         if issue == "retry":
             prompt = copy["retry"] + " " + prompt
-        return copy["title"], prompt
+        title = copy["title"]
+        if state.get("name") and field != "name":
+            prompt = state["name"] + " · " + prompt
+        return title, prompt
 
     code = sarvam.language_code(lang).split("-")[0]
     title, prompt = words(code if code in _PROMPTS else "en")
@@ -286,9 +295,9 @@ def _parse(raw, field):
         if amount[4]:
             fields["unit"] = _unit(amount[4])
         return fields
-    count = re.fullmatch(r"(\d+)\s*(.*)", text)
+    count = re.fullmatch(r"(\d+(?:\.\d{1,3})?)\s*(.*)", text)
     if count and key in ("qty", None):
-        result = {"qty": int(count[1])}
+        result = {"qty": language.parse_amount(count[1])}
         if count[2]:
             result["unit"] = _unit(count[2])
         elif not key and field != "qty":
