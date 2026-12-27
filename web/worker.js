@@ -22,9 +22,9 @@ self.addEventListener('activate', (event) => {
 })
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
-  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.search) return
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin) return
   const path = url.pathname === '/' ? '/index.html' : url.pathname
-  if (!APP_SHELL.includes(path)) return
+  if (!APP_SHELL.includes(path) || (url.search && event.request.mode !== 'navigate')) return
   // The HTML selects the current hashed bundles. Keep the installed copy for offline starts.
   if (path === '/index.html' && event.request.mode === 'navigate') {
     event.respondWith(
