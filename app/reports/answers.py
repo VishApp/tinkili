@@ -8,12 +8,13 @@ from app.shop.domain import (
     estimate,
     money,
     product,
+    report,
     rs,
     rupees,
     view,
 )
 
-from .periods import SPANS
+from .windows import LABEL, LABELS, bounds
 
 
 def _sales_insight(s, r, period, topic):
@@ -25,7 +26,9 @@ def _sales_insight(s, r, period, topic):
         ]
     else:
         series = []
-        for offset in range(7 if period == "week" else 30):
+        for offset in range(
+            (date.fromisoformat(r["end"]) - date.fromisoformat(r["start"])).days + 1
+        ):
             dt = day_after(r["start"], offset)
             record = s["days"].get(dt)
             value = None
@@ -89,7 +92,9 @@ def _restock(s, products, day, span):
         lines.append("Check expiry dates before each purchase.")
     lines.extend(detail for _, detail, _ in rows)
     return lines, {
-        "kind": "restock", "days": span, "series": series,
+        "kind": "restock",
+        "days": span,
+        "series": series,
         "quality": [quality for _, _, quality in rows],
     }
 
@@ -129,6 +134,19 @@ def _inventory(s, products, day, span):
     else:
         plan = f"Enough for {window} on items with recorded sales history."
     lines = [summary, plan]
+    if len(rows) > 1:
+        lowest = {}
+        for row in rows:
+            unit = row["unit"]
+            if unit not in lowest or row["available"] < lowest[unit]["available"]:
+                lowest[unit] = row
+        lines.append(
+            "Lowest counts by unit · "
+            + ", ".join(
+                f"{row['name']} ({row['available']} {row['unit']})"
+                for row in list(lowest.values())[:5]
+            )
+        )
     if 0 < missing < len(rows):
         lines.append(f"No full day of sales history for {missing} of these products.")
     return lines, rows
@@ -138,9 +156,7 @@ def _sales_brief(r, period, lang):
     n = r["sales"]
     title, sales, gross, partial, cash, online, credit, collected = {
         "en": (
-            {"day": "Today", "week": "Last 7 days", "month": "Last 30 days"}[period]
-            + f" · {n} "
-            + ("bill" if n == 1 else "bills"),
+            LABEL[period] + f" · {n} " + ("bill" if n == 1 else "bills"),
             "Sales",
             "Gross profit",
             "known costs only",
@@ -150,7 +166,7 @@ def _sales_brief(r, period, lang):
             "Old credit collected",
         ),
         "hi": (
-            {"day": "आज", "week": "पिछले 7 दिन", "month": "पिछले 30 दिन"}[period] + f" · {n} बिल",
+            LABELS[period][2] + f" · {n} बिल",
             "बिक्री",
             "सकल मुनाफ़ा",
             "सिर्फ़ दर्ज लागत के आधार पर",
@@ -160,8 +176,7 @@ def _sales_brief(r, period, lang):
             "पुराने उधार की वसूली",
         ),
         "ml": (
-            {"day": "ഇന്ന്", "week": "കഴിഞ്ഞ 7 ദിവസം", "month": "കഴിഞ്ഞ 30 ദിവസം"}[period]
-            + f" · {n} ബിൽ",
+            LABELS[period][1] + f" · {n} ബിൽ",
             "വിൽപ്പന",
             "മൊത്ത ലാഭം",
             "രേഖപ്പെടുത്തിയ ചെലവുകൾ മാത്രം",
@@ -188,14 +203,14 @@ def _sales_brief(r, period, lang):
 def answer(s, a, day, lang="en"):
     v = view(s, day)
     period = a.get("period", "day")
-    check(period in ("day", "week", "month"), "Choose today, 7 days or 30 days.")
-    r = v["reports"][period]
+    check(period in LABEL, "Choose a supported report period.")
+    r = v["reports"].get(period) or report(s, day, period)
     t = a.get("topic", "help")
     check(isinstance(t, str), "Choose a shop question.")
     p = product(s, a["item"]) if a.get("item") else None
     products = [x for x in v["products"] if not p or p["id"] == x["id"]]
     tab = "stock"
-    label = {"day": "Today", "week": "Last 7 days", "month": "Last 30 days"}[period]
+    label = LABEL[period]
     extra = {}
     if t in (
         "inventory",
@@ -210,7 +225,7 @@ def answer(s, a, day, lang="en"):
         "bills",
     ):
         extra["context"] = {"kind": t, "period": period, **({"item": p["id"]} if p else {})}
-    span = a.get("horizon", {"day": 2, "week": 7, "month": 30}[period])
+    span = a.get("horizon", {"day": 2, "week": 7, "month": 30}.get(period))
     if span == 1:
         extra["context"]["horizon"] = span
     if t == "inventory":
@@ -279,9 +294,13 @@ def answer(s, a, day, lang="en"):
             lines.append("No recently requested packs in stock to share.")
     elif t == "requests":
         period = a.get("period", "week")
-        span = SPANS[period]
-        title, tab = "Unfilled requests · " + ("Today" if span == 1 else f"{span} days"), "requests"
-        requests = v["requests"] if span == 7 else demand_by_pack(s, day, span)
+        end, span = bounds(day, period)
+        title, tab = (
+            "Unfilled requests · "
+            + (f"{span} days" if period in ("week", "month") else LABEL[period]),
+            "requests",
+        )
+        requests = v["requests"] if period == "week" else demand_by_pack(s, end, span)
         lines = [
             f"{x['name']} · {x['count']} " + ("request" if x["count"] == 1 else "requests")
             for x in requests
@@ -319,11 +338,7 @@ def answer(s, a, day, lang="en"):
         if t == "credit_sales" and lang.split("-")[0] in ("ml", "hi", "hinglish"):
             extra["original"] = "\n".join([title, *lines])
             ml = lang.startswith("ml")
-            when = {
-                "day": ("ഇന്ന്", "आज"),
-                "week": ("കഴിഞ്ഞ 7 ദിവസം", "पिछले 7 दिन"),
-                "month": ("കഴിഞ്ഞ 30 ദിവസം", "पिछले 30 दिन"),
-            }[period][0 if ml else 1]
+            when = LABELS[period][1 if ml else 2]
             title = when + (" · കടമായി വിറ്റത്" if ml else " · उधार बिक्री")
             lines = [
                 ("കടം" if ml else "उधार") + f" · ₹{r['credit']}",
@@ -360,8 +375,8 @@ def answer(s, a, day, lang="en"):
     else:
         title, tab = "Try a shop command", "bill"
         lines = [
-            "2 milk, 1 bread",
-            "Asha paid ₹60 by UPI",
+            "Say the quantities and product names to start a bill.",
+            "Who owes me money?",
             "What should I restock?",
             "Show this week’s profit",
         ]
