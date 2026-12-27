@@ -59,6 +59,7 @@ type EventRow = {
   calls: number
   providers?: Call[]
   endpoint?: string
+  check?: string
 }
 type Filter = 'all' | 'issues' | Outcome
 type Scope = { shop: string; filter: Filter }
@@ -231,6 +232,10 @@ function Metrics({ events, go }: { events: EventRow[]; go: (filter: Filter) => v
   const durations = events.map((e) => e.ms).sort((a, b) => a - b)
   const cost = events.reduce((total, e) => total + e.estimatedPaise, 0) / 100
   const count = (outcome: Outcome) => events.filter((e) => e.outcome === outcome).length
+  const checks = new Map<string, number>()
+  for (const e of events)
+    if (e.outcome === 'clarify' && e.check) checks.set(e.check, (checks.get(e.check) ?? 0) + 1)
+  const [top, times] = [...checks].sort((a, b) => b[1] - a[1])[0] ?? []
   return (
     <div className="metrics">
       <button onClick={() => go('all')}>
@@ -249,6 +254,11 @@ function Metrics({ events, go }: { events: EventRow[]; go: (filter: Filter) => v
         <span>Failed</span>
         <b className="bad">{count('error')}</b>
       </button>
+      <div title="The check that asked shopkeepers to clarify most often in this sample.">
+        <span>Top clarify check</span>
+        <b className="amber">{top ? <code>{top}</code> : '—'}</b>
+        {top && <small>{times} of {count('clarify')}</small>}
+      </div>
       <div title="95% of the events in this sample took this long or less.">
         <span>p95 latency</span>
         <b>{durations.length ? ms(durations[Math.ceil(durations.length * 0.95) - 1]) : '—'}</b>
@@ -443,6 +453,14 @@ function Activity({
               <Icon name="down" size={17} />
             </summary>
             <dl className="event-detail">
+              {e.check && (
+                <div>
+                  <dt>Clarify check</dt>
+                  <dd>
+                    <code>{e.check}</code>
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt>Prior context</dt>
                 <dd>{title(e.context)}</dd>
