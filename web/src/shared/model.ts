@@ -1,8 +1,9 @@
 export type Period = 'day' | 'week' | 'month'
+export type ReportPeriod = Period | 'yesterday' | 'this_week' | 'last_week' | 'this_month' | 'last_month' | 'next_week' | 'next_month'
 export type Series = { label: string; value: number | null }[]
 type Daily = {
   kind: 'sales'
-  period: Period
+  period: ReportPeriod
   metric?: 'profit'
   revenue: number
   profit: number
@@ -10,7 +11,7 @@ type Daily = {
 }
 type Units = {
   kind: 'units'
-  period: Period
+  period: ReportPeriod
   item: string
   product: string
   unit: string
@@ -138,6 +139,7 @@ type Fields = Partial<
 > & { item?: string; expiry?: string }
 export type Action =
   | Sale
+  | { type: 'writeoff'; item: string; qty: number }
   | ({ type: 'product' } & Fields)
   | {
       type: 'receive'
@@ -178,22 +180,29 @@ export type Plan = {
   insight?: ReportInsight
   route?: 'local' | 'model' | 'remembered'
   suggestion?: string
+  window?: { start: string; end: string; days: number; recorded: number; includesToday: boolean }
   chart?: { unit: string; rows: { label: string; display: string; value: number | null }[] }
   context?: {
-    kind: 'stock' | 'inventory' | 'restock' | 'items_sold' | 'profit' | 'top' | 'slow' | 'unsold' | 'out' | 'bills' | 'average_bill' | 'margin' | 'units_total' | 'collected' | 'credit'
+    kind: 'sales' | 'units' | 'forecast' | 'highest_profit' | 'lowest_profit' | 'stock' | 'inventory' | 'restock' | 'items_sold' | 'profit' | 'top' | 'slow' | 'unsold' | 'out' | 'bills' | 'average_bill' | 'margin' | 'units_total' | 'collected' | 'credit'
       | 'order_placed' | 'order_packed' | 'order_collected' | 'order_delivery' | 'order_queue' | 'order_ready' | 'order_to_pack' | 'order_packing'
     scope?: 'customer' | 'supplier' | 'pending'
     account?: string
     revision?: number
     view?: 'auto' | 'compare' | 'trend' | 'breakdown'
     item?: string
-    period: Period | 'yesterday'
+    period: ReportPeriod
+    metric?: 'profit'
     horizon?: 1
   }
   stockRows?: { name: string; unit: string; available: number; buy: number | null; days: number; sold: number; forecast?: ForecastQuality }[]
   speech?: { text: string; lang: string; expires: number; signature: string }
+  translationFallback?: boolean
   original?: string
-  kind: 'review' | 'answer' | 'clarify' | 'choice' | 'guide'
+  kind: 'review' | 'answer' | 'clarify' | 'choice' | 'guide' | 'choose'
+  options?: { id: string; name: string; unit: string }[]
+  ticket?: string
+  phrase?: string
+  choiceText?: string
   field?: 'name' | 'price' | 'qty' | 'unit'
   guide?: { name?: string; price?: number; qty?: number; unit?: string; cost?: number; expiry?: string }
   privateSummary?: boolean
@@ -205,7 +214,7 @@ export type Plan = {
   token?: string
   action?: Action
   tab?: Tab | 'requests'
-  period?: Period
+  period?: ReportPeriod
 }
 export type Draft = { id: number; version: number; sale: Sale; text: string; pendingText?: string }
 export type Drawer = { active: number; next: number; drafts: Draft[] }
@@ -238,7 +247,7 @@ export function total(sale: Sale, products: Product[]) {
   return (
     sale.items.reduce(
       (sum, line) =>
-        sum + line.qty * Math.round((products.find((p) => p.id === line.item)?.price ?? 0) * 100),
+        sum + Math.round(Math.round(line.qty * 1000) * Math.round((products.find((p) => p.id === line.item)?.price ?? 0) * 100) / 1000),
       0,
     ) / 100
   )
