@@ -111,3 +111,22 @@ def test_translated_generic_label_cannot_choose_between_pack_sizes():
     raw = {"type": "sale", "items": [{"item": "Milled cereal 500g", "qty": 2}]}
     with pytest.raises(ValueError, match="Which pack size"):
         evidence.bind("2 अनाज", raw, cat, cat.products, None, None, verified=True)
+
+
+@pytest.mark.parametrize(
+    ("added", "shared", "exact"),
+    [
+        ("Quartz drink 1L", {"drink"}, {"umber drink", "पेय"}),
+        ("Lark umber drink 1L", {"drink", "umber drink", "पेय"}, set()),
+        ("Drink straws", set(), {"drink", "umber drink", "पेय"}),
+        ("Umber drink 12 pcs", {"drink", "umber drink", "पेय"}, set()),
+    ],
+)
+def test_sample_search_words_cover_the_shops_own_products_of_that_kind(added, shared, exact):
+    sample = dict(id="s", name="Umber drink 500ml", unit="bottle", labels=["पेय", "umber drink", "drink"])
+    cat = language.Catalog([sample, dict(id="own", name=added, unit="bottle")], [])
+    for label in shared:
+        with pytest.raises(language._Unclear):
+            cat.item(label)
+    assert {label for label in exact if cat.item(label) == "s"} == exact
+    assert cat.item("Umber drink 500ml") == "s" and cat.item(added) == "own"
