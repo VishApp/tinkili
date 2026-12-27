@@ -319,15 +319,15 @@ def test_pattern_scope_expiry_and_capacity(monkeypatch):
                 fingerprint(u=replace(user, shop_id="other")),
                 fingerprint(u=replace(user, role="shopper")),
                 fingerprint(u=replace(user, uid="two")),
-                fingerprint(key="rotated"),
                 fingerprint(p=dict(product, id="another")),
                 fingerprint(p=dict(product, unit="box")),
                 fingerprint(scope="basket"),
                 fingerprint(language="ml-IN"),
             }
         )
-        == 9
+        == 8
     )
+    assert fingerprint() == fingerprint(key="rotated")
     assert patterns.bind(Q, [product, dict(product, id="two")], user, KEY, "en", "counter") is None
     now = 1_000_000
     state = {}
@@ -510,3 +510,23 @@ def test_saved_pattern_works_after_firestore_roundtrip(client, model, monkeypatc
         confirm(client, ask(client))
         assert ask(client, Q.replace("2", "5"))["route"] == "remembered"
         assert len(model[0]) == 1 and len(snapshot(client)["phrases"]) == 1
+
+
+def test_undo_restores_a_pattern_that_existed_before_the_change(client, model):
+    calls, answers = model
+    answers.append(choice())
+    review = ask(client)
+    assert review["route"] == "model"
+    sid = client.get("/api/shop").json()["shopId"]
+    colleague = {"until": int(DAY.timestamp()) + 60, "intent": "receive"}
+
+    def colleague_confirms_same_wording(state):
+        fingerprint = state["pending"][next(iter(state["pending"]))]["phrase"]
+        state["phrases"] = {fingerprint: colleague}
+        return state, fingerprint
+
+    fingerprint = main.app.state.db.transact(sid, colleague_confirms_same_wording)
+    confirm(client, review)
+    assert snapshot(client)["phrases"][fingerprint] != colleague
+    confirm(client, ask(client, "undo"))
+    assert snapshot(client)["phrases"] == {fingerprint: colleague}
