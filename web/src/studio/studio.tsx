@@ -787,6 +787,8 @@ function Studio() {
   const [selected, open] = useState<Shop | null>(null)
   const [revision, reload] = useState(0)
   const [feedback, note] = useState('')
+  const [requestDays, setRequestDays] = useState(1)
+  const [cursors, setCursors] = useState<string[]>([])
   const health = view === 'requests'
   const shops = useData(health ? null : String(revision), directory, true)
   const shop = scope?.shop || ''
@@ -800,11 +802,15 @@ function Studio() {
     (signal) => api('usage?days=' + days, signal),
     true,
   )
-  const requests = useData<{ requests: RequestRow[] }>(
-    health ? String(revision) : null,
-    (signal) => api('requests', signal),
-    true,
+  const query = new URLSearchParams({days: String(requestDays)})
+  const cursor = cursors.at(-1)
+  if (cursor) query.set('cursor', cursor)
+  const requests = useData<{ requests: RequestRow[]; nextCursor?: string }>(
+    health ? String(revision) + '|' + query : null,
+    (signal) => api('requests?' + query, signal),
+    !cursor,
   )
+  const nextCursor = requests.data?.nextCursor
   const rows = shops.data ?? []
   const current = health ? requests : view ? usage : events
   const loaded = (health || shops.data) && current.data
@@ -872,8 +878,23 @@ function Studio() {
               <p>Expand an endpoint to inspect request outcomes and provider timings.</p>
             </div>
             {requests.at && (
-              <small>Updated {timestamp(requests.at, true)} IST · Refreshes every 30 s</small>
+              <small>Updated {timestamp(requests.at, true)} IST{!cursor && ' · Refreshes every 30 s'}</small>
             )}
+          </div>
+          <div className="request-pagination">
+            <div className="segmented" role="group" aria-label="Request window">
+              {[1, 7, 30].map((n) => (
+                <button key={n} aria-pressed={requestDays === n}
+                  onClick={() => { setRequestDays(n); setCursors([]) }}>
+                  {n === 1 ? '24 hours' : n + ' days'}
+                </button>
+              ))}
+            </div>
+            <div className="rule-actions">
+              {cursor && <button onClick={() => setCursors([])}>Latest</button>}
+              {cursor && <button onClick={() => setCursors(cursors.slice(0, -1))}>Newer</button>}
+              {nextCursor && <button onClick={() => setCursors([...cursors, nextCursor])}>Older</button>}
+            </div>
           </div>
           {requests.data ? (
             <ApiHealth rows={requests.data.requests} time={timestamp} />
