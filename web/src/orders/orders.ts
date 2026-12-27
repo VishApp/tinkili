@@ -18,6 +18,8 @@ export type Step =
   | 'decline'
   | 'cancel'
   | 'pay'
+  | 'refund'
+  | 'release'
   | 'checkout'
   | 'reconcile'
   | 'pack'
@@ -38,12 +40,16 @@ export type Order = {
   lockUntil?: string | null
   paymentId?: string
   paymentPending?: boolean
+  attemptFailed?: boolean
+  refundStatus?: 'requested' | 'pending' | 'processed' | 'failed' | 'simulated'
+  extraRefunds?: ('requested' | 'pending' | 'processed' | 'failed')[]
   canResume?: boolean
 }
 export type Board = {
   revision: number
   store: string
   storeKey: string
+  storeName?: string | null
   customer: string
   products: Goods[]
   orders: Order[]
@@ -94,7 +100,18 @@ export function useOrders(
     accept.current?.(board)
   }
   const sync = () => changed((i) => i + 1)
-  const watch = polling && (view === 'merchant' || Boolean(board?.orders.some((o) => !terminal(o))))
+  const watch =
+    polling &&
+    (view === 'merchant' ||
+      Boolean(
+        board?.orders.some(
+          (o) =>
+            !terminal(o) ||
+            o.refundStatus === 'pending' ||
+            o.refundStatus === 'requested' ||
+            Boolean(o.extraRefunds?.some((s) => s === 'pending' || s === 'requested')),
+        ),
+      ))
   useEffect(() => {
     if (!enabled) return
     let cancelled = false
@@ -165,12 +182,12 @@ export function useOrders(
   async function submit(
     action: Step | 'order',
     order?: Order,
-    params?: { pin?: string; quote?: Quote; wording?: string },
+    params?: { pin?: string; quote?: Quote; wording?: string; pickupName?: string },
   ) {
     if (!board) return
     const path = 'orders' + (order ? '/' + encodeURIComponent(order.id) + '/' + action : '')
     const items = params?.quote?.items.map(({ item, qty }) => ({ item, qty }))
-    const fingerprint = JSON.stringify([path, items])
+    const fingerprint = JSON.stringify([path, items, params?.pickupName])
     const key = 'tinkili-order-' + board.sessionId
     const transaction = {
       revision: params?.quote?.revision ?? board.revision,
@@ -200,13 +217,14 @@ export function useOrders(
             items,
             pin: params?.pin,
             wording: params?.wording,
+            pickupName: params?.pickupName,
           })
         }
         clear()
         apply(value)
         return value
       } catch (error) {
-        if (action === 'checkout') sync()
+        if (['checkout', 'refund', 'release', 'cancel'].includes(action)) sync()
         if (error instanceof CounterError && error.status >= 400 && error.status < 500) clear()
         throw error
       }
