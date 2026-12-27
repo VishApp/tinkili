@@ -7,7 +7,7 @@ from ipaddress import ip_address
 
 from fastapi import HTTPException, Request, Response
 
-from app.platform import activity
+from app.platform import activity, owners, throttle
 from app.platform.store import DEMO_LIFETIME, local_store
 from app.shop.locations import STORES
 
@@ -50,9 +50,7 @@ def config() -> dict:
             "appId": _required("FIREBASE_APP_ID"),
             "authDomain": os.environ.get("FIREBASE_AUTH_DOMAIN") or f"{project}.firebaseapp.com",
         },
-        "ownerEnabled": any(
-            email.strip() for email in os.environ.get("TINKILI_OWNER_EMAILS", "").split(",")
-        ),
+        "ownerEnabled": bool(owners.allowlist(os.environ.get("TINKILI_OWNER_EMAILS", ""))),
         "appCheckKey": _required("FIREBASE_APP_CHECK_KEY"),
     }
 
@@ -104,7 +102,8 @@ def _ip(request):
     else:
         value = request.client.host if request.client else ""
     try:
-        return str(ip_address(value))
+        address = ip_address(value)
+        return str(getattr(address, "ipv4_mapped", None) or address)
     except ValueError:
         return "unknown"
 
@@ -117,15 +116,12 @@ def _principal(claims, ip):
     key = sha256(uid.encode()).hexdigest()
     if provider == "anonymous":
         return Principal(uid, f"demo-{key}", True, "judge", ip)
-    owners = {
-        value.strip().casefold()
-        for value in os.environ.get("TINKILI_OWNER_EMAILS", "").split(",")
-        if value.strip()
-    }
+    allowed = owners.allowlist(os.environ.get("TINKILI_OWNER_EMAILS", ""))
     if (
         provider == "google.com"
         and claims.get("email_verified") is True
-        and claims.get("email", "").casefold() in owners
+        and isinstance(claims.get("email"), str)
+        and claims["email"].casefold() in allowed
     ):
         return Principal(uid, f"owner-{key}", False, "owner", ip)
     raise HTTPException(403, "This account cannot access Tinkili.")
@@ -175,6 +171,12 @@ def _identify(request: Request, response: Response) -> Principal:
     return _principal(claims, _ip(request))
 
 
+def pickup_merchant(user):
+    if user.demo:
+        return user.role == "judge" and user.shop_id.startswith("demo-")
+    return user.role == "owner" and user.shop_id == "owner-" + sha256(user.uid.encode()).hexdigest()
+
+
 def branch(user, key):
     if key not in STORES or not user.demo or user.role != "judge" or user.store_key != "lakshmi":
         raise HTTPException(403, "Choose a store from the list.")
@@ -188,6 +190,7 @@ def identify(request: Request, response: Response) -> Principal:
     user = _scoped(request, response)
     if user.role != "shopper":
         activity.identify(user.shop_id)
+    throttle.enforce(request, user)
     return user
 
 
@@ -201,6 +204,11 @@ def _scoped(request: Request, response: Response) -> Principal:
         return branch(user, key) if key is not None else user
     if key is not None:
         raise HTTPException(403, "Open a single store at a time.")
-    if not user.demo or not re.fullmatch(r"demo-[a-f0-9]{64}", target) or target == user.shop_id:
+    if (
+        not user.demo
+        or user.role != "judge"
+        or not re.fullmatch(r"(?:demo|owner)-[a-f0-9]{64}", target)
+        or target == user.shop_id
+    ):
         raise HTTPException(403, "Open a valid customer link.")
-    return Principal(user.uid, target, True, "shopper", user.ip)
+    return Principal(user.uid, target, target.startswith("demo-"), "shopper", user.ip)
