@@ -592,11 +592,10 @@ def plan(b: Plan, user: Merchant):
         )
         return translate_plan(choice, b.lang, user)
     except (RuleError, ValueError, language._Unclear) as exc:
-        return translate_plan(
-            dict(kind="clarify", title="Check the details", lines=[str(exc)]),
-            b.lang,
-            user,
-        )
+        question = dict(kind="clarify", title="Check the details", lines=[str(exc)])
+        if isinstance(exc, sarvam.Unresolved):
+            question["unresolved"] = True
+        return translate_plan(question, b.lang, user)
     token = secrets.token_urlsafe(24)
     if unstated:
         lines = [*lines, UNSTATED_METHOD]
