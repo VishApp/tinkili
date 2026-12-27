@@ -45,9 +45,10 @@ class Meter:
         self.outcome = {"status": "failed"}
         self.reservation = None
 
-    def reserve(self, row, uid, now, paise):
         from app.platform.activity import ACTIVE
+        self.shop = (ACTIVE.get() or {}).get("shop")
 
+    def reserve(self, row, uid, now, paise):
         data = (
             json.loads(row["usage"])
             if row and row.get("usage")
@@ -57,7 +58,8 @@ class Meter:
             {
                 **self.units,
                 "at": now.isoformat(),
-                "shop": (ACTIVE.get() or {}).get("shop"),
+                "shop": self.shop,
+                "sequence": (row["content"] if row else 0) + 1,
                 "estimatedPaise": paise,
                 "status": "pending",
             }
@@ -65,12 +67,33 @@ class Meter:
         return json.dumps(data, separators=(",", ":")), len(data["calls"]) - 1
 
     def success(self, data):
-        self.outcome = {"status": "success"}
+        self.outcome["status"] = "success"
         receipt = data.get("usage")
         if isinstance(receipt, dict):
             counts = (receipt.get("prompt_tokens"), receipt.get("completion_tokens"))
             if all(type(n) is int and n >= 0 for n in counts):
                 self.outcome.update(inputTokens=counts[0], outputTokens=counts[1], tokenReports=1)
+
+                details = receipt.get("prompt_tokens_details")
+                cached = details.get("cached_tokens") if isinstance(details, dict) else None
+                if type(cached) is int and 0 <= cached <= counts[0]:
+                    self.outcome["cachedTokens"] = cached
+
+    def price(self, reserved):
+        # Pay-as-you-go and 105B introductory rates. https://www.sarvam.ai/api-pricing
+        result, units = self.outcome, self.units
+        cost, basis = reserved, "reservation"
+        if result["status"] == "success":
+            if units["model"] == MODELS["v2/chat/completions"] and result.get("tokenReports"):
+                cached = result.get("cachedTokens", 0)
+                cost = (1000 * (result["inputTokens"] - cached) + 25 * cached
+                        + 2500 * result["outputTokens"]) / 1_000_000
+                basis = "reported_tokens"
+            elif units["model"] == MODELS["speech-to-text"]:
+                cost, basis = units["audioSeconds"] * 49 / 60, "audio_duration"
+            elif units["model"] in (MODELS["translate"], MODELS["text-to-speech"]):
+                cost, basis = units["characters"] / 5, "characters"
+        result.update(estimatedPaise=round(cost, 6), reservedPaise=reserved, pricingBasis=basis)
 
 
 @contextmanager
@@ -85,9 +108,10 @@ def measure(path, kwargs):
         if meter.reservation:
             from app.platform import activity
 
+            db, key, index, counters, reserved = meter.reservation
+            meter.price(reserved)
             activity.measured(meter.units, meter.outcome, time.monotonic() - start)
-            db, key, index = meter.reservation
-            receipt = (key, index, meter.outcome)
+            receipt = (key, index, meter.outcome, counters)
             if (batch := RECEIPTS.get()) is not None:
                 batch.append(receipt)
             else:
@@ -97,23 +121,31 @@ def measure(path, kwargs):
 def flush(db, receipts):
     if not receipts:
         return
-    by_key = defaultdict(list)
-    for key, index, outcome in receipts:
-        by_key[key].append((index, outcome))
+    keys = list(dict.fromkeys(k for user, _, _, counters in receipts for k in (user, *counters)))
 
     def complete(rows):
-        docs = []
-        for row, updates in zip(rows, by_key.values(), strict=True):
-            if row and row.get("usage"):
-                data = json.loads(row["usage"])
-                for index, outcome in updates:
-                    data["calls"][index].update(outcome)
-                row = {**row, "usage": json.dumps(data, separators=(",", ":"))}
-            docs.append(row)
-        return docs, None
+        docs = dict(zip(keys, rows, strict=True))
+        for user, index, outcome, counters in receipts:
+            row = docs[user]
+            if not row or not row.get("usage"):
+                continue
+            data = json.loads(row["usage"])
+            call = data["calls"][index]
+            if call["status"] != "pending":
+                continue
+            delta = round(outcome["estimatedPaise"] - call["estimatedPaise"], 6)
+            for key in counters:
+                if counter := docs[key]:
+                    docs[key] = {**counter, "content": round(counter["content"] + delta, 6)}
+            for reset in [data.get("lastReset"), *data.get("resetHistory", [])]:
+                if reset and call["sequence"] <= reset["calls"]:
+                    reset["paise"] = round(reset["paise"] + delta, 6)
+            call.update(outcome)
+            docs[user] = {**row, "usage": json.dumps(data, separators=(",", ":"))}
+        return list(docs.values()), None
 
     try:
-        db._atomic(store.LIMITS, list(by_key), complete)
+        db._atomic(store.LIMITS, keys, complete)
     except Exception:
         # The estimate is durable. A lost receipt must stay pending, never become a success.
         logging.warning("Could not complete provider usage receipts")
@@ -124,7 +156,7 @@ def _records(db, dates, now, *, include_spend=False):
         with closing(sqlite3.connect(db.path, timeout=15)) as conn:
             yield from conn.execute(
                 "SELECT key, content, usage FROM records WHERE bucket=? AND key>=? AND key<? "
-                "AND (key LIKE '%-global' OR key LIKE '%-user-%' OR key LIKE ?) "
+                "AND (key LIKE '%-global%' OR key LIKE '%-user-%' OR key LIKE ?) "
                 "AND (expires IS NULL OR expires>?) ORDER BY key",
                 (store.LIMITS, dates[0], dates[-1] + ".",
                  dates[-1] + "-userSpend-%" if include_spend else None, now.timestamp()),
@@ -139,7 +171,10 @@ def _records(db, dates, now, *, include_spend=False):
         filters = []
         for day in dates[start : start + 15]:
             upper = "-userSpend." if include_spend and day == dates[-1] else "-user."
-            filters.append(FieldFilter("__name__", "==", collection.document(f"{day}-global")))
+            filters.append(And([
+                FieldFilter("__name__", ">=", collection.document(f"{day}-global")),
+                FieldFilter("__name__", "<", collection.document(f"{day}-global.")),
+            ]))
             filters.append(
                 And(
                     [
@@ -159,7 +194,7 @@ def allowance(data, day, calls, paise):
     return {
         "day": day,
         "calls": calls - last["calls"],
-        "paise": paise - last["paise"],
+        "paise": round(paise - last["paise"], 6),
         "resets": data.get("resetCount", 0),
         "lastResetAt": last.get("at"),
         "lastResetBy": last.get("actor"),
@@ -223,6 +258,7 @@ def _stats():
 def _add(total, values):
     for key in _stats():
         total[key] += values.get(key, 0)
+    total["estimatedPaise"] = round(total["estimatedPaise"], 6)
 
 
 def _rank(rows):
@@ -246,7 +282,9 @@ def report(db, days=1):
     for key, amount, raw in _records(db, list(daily), now, include_spend=True):
         day = key[:10]
         if key[10:] == "-global":
-            caps[day]["estimatedPaise"] = amount
+            caps[day]["estimatedPaise"] = round(caps[day]["estimatedPaise"] + amount, 6)
+        elif key.startswith("-global-", 10):
+            caps[day]["estimatedPaise"] = round(caps[day]["estimatedPaise"] + amount - float(raw), 6)
         elif key.startswith("-userSpend-", 10):
             spend[key.split("-userSpend-")[1]] = amount
         elif key.startswith("-user-", 10):
@@ -305,7 +343,8 @@ def report(db, days=1):
         "budget": dict(
             dailyPaise=store.DAILY_PAISE,
             usedPaise=used,
-            remainingPaise=max(0, store.DAILY_PAISE - used),
+            remainingPaise=max(0, round(store.DAILY_PAISE - used, 6)),
+            shopPaise=store.SHOP_PAISE,
             accountCount=account_count,
             accountPaise=store.UID_PAISE,
             accountCalls=store.UID_CALLS,
