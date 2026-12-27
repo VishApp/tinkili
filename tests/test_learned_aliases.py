@@ -272,3 +272,26 @@ def test_a_rejected_proposal_records_its_shape_and_check_but_no_values(api, monk
     assert row["proposal"] == {"type": "buy", "fields": ["cost", "item", "qty"]}
     assert row["check"].startswith("turn.interpret:")
     assert not any(value in str(row) for value in ("Coconut", "oil", "4500", "Bought"))
+
+
+@MODEL
+@pytest.mark.parametrize(
+    ("said", "items", "message"),
+    [
+        (
+            "Add some oil 500 ml",
+            [dict(item="Coconut oil 500ml", qty=1)],
+            "Coconut oil 500ml · How many? Say a number for the bill, or say “to stock” to add a delivery.",
+        ),
+        ("Add 3 oil 500 ml", [dict(item="Coconut oil 500ml", qty=2)], "Please check the amount and quantity."),
+    ],
+)
+def test_a_bill_line_with_no_count_said_names_the_product_and_asks(api, monkeypatch, said, items, message):
+    def extract(data, *args):
+        data["extracted"] = True
+        return dict(type="sale", items=items, method="cash")
+
+    monkeypatch.setattr(planner, "extract", extract)
+    reply = api.post("/api/plan", json={"text": said, "revision": 0}).json()
+    assert reply["kind"] == "clarify" and "token" not in reply
+    assert reply["lines"] == [message]
