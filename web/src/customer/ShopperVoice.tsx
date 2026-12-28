@@ -162,7 +162,7 @@ export function ShopperVoice({
             name="groceries"
             dir="auto"
             enterKeyHint="search"
-            aria-label={list ? 'Type your shopping list' : placeholder}
+            aria-label={list ? t('Type your shopping list') : placeholder}
             value={query.text}
             maxLength={480}
             onKeyDown={(e) => {
@@ -197,7 +197,7 @@ export function ShopperVoice({
               type="submit"
               className="send-query"
               disabled={busy}
-              aria-label={list ? 'Add shopping list' : t('Search')}
+              aria-label={t(list ? 'Add shopping list' : 'Search')}
             >
               <Icon name="arr" size={20} />
             </button>
