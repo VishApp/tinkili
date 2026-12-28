@@ -125,10 +125,10 @@ export function LanguagePicker({
         className="tk-language-trigger"
         disabled={disabled}
         dir="ltr"
-        aria-label="Language settings"
+        aria-label={t('Language settings')}
         aria-haspopup="dialog"
         aria-controls={uid}
-        title={'Display language: ' + visual.en + ' · Speech language: ' + spoken.en}
+        title={t('Display language') + ': ' + visual.en + ' · ' + t('Speech language') + ': ' + spoken.en}
         onClick={open}
       >
         <Icon name="globe" size={18} />
@@ -162,7 +162,7 @@ export function LanguagePicker({
                 <h2 id={uid + '-heading'}>{t('Language settings')}</h2>
                 <button
                   type="button"
-                  aria-label="Close language settings"
+                  aria-label={t('Close language settings')}
                   onClick={() => popup.current?.close()}
                 >
                   <Icon name="x" size={20} />
@@ -176,7 +176,7 @@ export function LanguagePicker({
                       key={tab}
                       type="button"
                       ref={tab === 'Display' ? firstTab : undefined}
-                      aria-label={tab + ' language'}
+                      aria-label={t(tab + ' language')}
                       aria-pressed={mode === tab}
                       onClick={() => reset(tab)}
                     >
@@ -192,7 +192,7 @@ export function LanguagePicker({
                 <div className="reply-settings">
                   <small aria-live="polite" dir="auto">
                     {available && voiceConfigured === false
-                      ? 'Voice is off for this counter. Listen shows supported languages.'
+                      ? t('Voice is off for this counter. Listen shows supported languages.')
                       : reply}
                   </small>
                 </div>
@@ -217,7 +217,7 @@ export function LanguagePicker({
                 <input
                   type="search"
                   ref={search}
-                  aria-label="Search languages"
+                  aria-label={t('Search languages')}
                   placeholder={t('Search languages')}
                   autoComplete="off"
                   spellCheck="false"
@@ -231,7 +231,7 @@ export function LanguagePicker({
                 {query && (
                   <button
                     type="button"
-                    aria-label="Clear search"
+                    aria-label={t('Clear search')}
                     onClick={() => {
                       filter('')
                       search.current?.focus()
@@ -245,7 +245,7 @@ export function LanguagePicker({
             <div
               className="tk-language-options"
               role="group"
-              aria-label={mode + ' language choices'}
+              aria-label={t(mode + ' language choices')}
               ref={results}
             >
               {!choices.length && (
@@ -272,9 +272,9 @@ export function LanguagePicker({
                       type="button"
                       className="tk-language-choice"
                       aria-pressed={checked}
-                      aria-label={mode + ' language: ' + en}
+                      aria-label={t(mode + ' language') + ': ' + en}
                       aria-description={counter && mode === 'Speech'
-                        ? (canListen ? t('Listen') : 'Text only') : undefined}
+                        ? t(canListen ? 'Listen' : 'Text only') : undefined}
                       onClick={() => choose(id)}
                     >
                       <bdi lang={id === 'auto' ? 'en' : id}>
@@ -287,7 +287,7 @@ export function LanguagePicker({
                       )}
                       {counter && mode === 'Speech' && (
                         <small className="reply-format" data-reply={canListen ? 'audio' : 'text'}>
-                          {canListen ? <><Icon name="audio" size={15} /> {t('Listen')}</> : 'Text only'}
+                          {canListen ? <><Icon name="audio" size={15} /> {t('Listen')}</> : t('Text only')}
                         </small>
                       )}
                       {checked && (
@@ -301,7 +301,7 @@ export function LanguagePicker({
               })}
             </div>
             <footer>
-              <button type="button" aria-label="Done" onClick={() => popup.current?.close()}>
+              <button type="button" aria-label={t('Done')} onClick={() => popup.current?.close()}>
                 {t('Done')}
               </button>
             </footer>
