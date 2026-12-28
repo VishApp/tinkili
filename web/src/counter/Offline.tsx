@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { lastSession } from '../shared/counterSession'
+import { useWords } from '../shared/ui'
 
 const key = (id: string) => 'tk-local-notes/' + id
 type Note = { id: string; text: string }
@@ -18,6 +19,7 @@ export function OfflineNotes({shop, onUse}: {shop?: string; onUse?: (text:string
   const id = shop || lastSession()
   const [notes, set] = useState(() => id ? read(id) : [])
   const [error, warn] = useState(false)
+  const { t } = useWords()
   const text = notes.find(n => n.id === 'editing')?.text || ''
   const saved = notes.filter(n => n.id !== 'editing')
   function save(next: Note[]) {
@@ -33,22 +35,22 @@ export function OfflineNotes({shop, onUse}: {shop?: string; onUse?: (text:string
   }
   if (onUse && !notes.length) return null
   return <section className="stack offline-notes">
-    <h2>{onUse ? 'Offline drafts' : 'Offline'}</h2>
-    <p className="small">{id ? 'Drafts stay in this tab. Review each one online before saving a sale.' : 'Connect once to open your counter.'}</p>
+    <h2>{t(onUse ? 'Offline drafts' : 'Offline')}</h2>
+    <p className="small">{t(id ? 'Drafts stay in this tab. Review each one online before saving a sale.' : 'Connect once to open your counter.')}</p>
     {!onUse && id && <>
-      <textarea className="input" placeholder="Write a bill or stock note" aria-label="Offline draft"
+      <textarea className="input" placeholder={t('Write a bill or stock note')} aria-label={t('Offline draft')}
         maxLength={480} value={text} onChange={e => save(e.target.value
           ? [...saved, { id: 'editing', text: e.target.value }] : saved)} />
-      {saved.length >= limit && <p role="status">Remove a draft to make room for another.</p>}
+      {saved.length >= limit && <p role="status">{t('Remove a draft to make room for another.')}</p>}
       <button className="action" disabled={!text.trim() || saved.length >= limit}
-        onClick={() => save([...saved, {id: crypto.randomUUID(), text: text.trim()}])}>Keep draft</button>
+        onClick={() => save([...saved, {id: crypto.randomUUID(), text: text.trim()}])}>{t('Keep draft')}</button>
     </>}
-    {error && <p role="alert">Browser storage unavailable. Keep this tab open.</p>}
+    {error && <p role="alert">{t('Browser storage unavailable. Keep this tab open.')}</p>}
     {(onUse ? notes : saved).map(n => <div key={n.id} className="row">
       <span className="grow" dir="auto">{n.text}</span>
-      {onUse && <button className="alt" onClick={() => { if (onUse(n.text)) remove(n) }}>Review draft</button>}
-      <button className="link" onClick={() => remove(n)}>Remove</button>
+      {onUse && <button className="alt" onClick={() => { if (onUse(n.text)) remove(n) }}>{t('Review draft')}</button>}
+      <button className="link" onClick={() => remove(n)}>{t('Remove')}</button>
     </div>)}
-    {!onUse && !shop && <button className="alt" onClick={() => location.reload()}>Reconnect</button>}
+    {!onUse && !shop && <button className="alt" onClick={() => location.reload()}>{t('Reconnect')}</button>}
   </section>
 }
