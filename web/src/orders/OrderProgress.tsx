@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { Icon } from '../shared/Art'
 import { ProductPhoto } from '../shared/ProductPhoto'
 import { useWords } from '../shared/ui'
+import { fill } from '../shared/shopText'
 import { money } from '../shared/model'
 import {
   type Order,
@@ -19,7 +20,7 @@ export function OrderError({ control }: { control: OrderControl }) {
   if (!control.error) return null
   return (
     <div className="alert" role="alert">
-      <span className="grow">{control.error}</span>
+      <span className="grow">{t(control.error)}</span>
       <button className="link" onClick={control.sync}>
         {t('Refresh')}
       </button>
@@ -32,7 +33,7 @@ function Timeline({ order: o }: { order: Order }) {
   const index = steps.indexOf(o.status)
   if (index < 0) return null
   return (
-    <ol className="process" aria-label="Order progress">
+    <ol className="process" aria-label={t('Order progress')}>
       {['Sent', 'Accepted', 'Paid', 'Packing', 'Ready', 'Picked up'].map((word, i) => (
         <li
           key={word}
@@ -207,7 +208,7 @@ function OrderCard({
           {t(stage(o, merchant))}{' '}
           {o.expiresAt && ['requested', 'accepted'].includes(o.status) && (
             <b>
-              {o.paymentPending ? 'Hold ends at' : 'By'} {time(o.expiresAt)} IST.
+              {fill(t(o.paymentPending ? 'Hold ends at {time} IST.' : 'By {time} IST.'), { time: time(o.expiresAt) })}
             </b>
           )}
         </p>
@@ -228,14 +229,14 @@ function OrderCard({
                   <span className="grow">
                     {x.qty} × {t(x.name)}
                     <small>
-                      {t(x.unit)} · {money(x.price)} each
+                      {t(x.unit)} · {fill(t('{price} each'), { price: money(x.price) })}
                     </small>
                   </span>
                   <b>{money(x.qty * x.price)}</b>
                 </div>
               ))}
             </div>
-            {!merchant && o.paymentId && <p className="small">Payment reference · {o.paymentId}</p>}
+            {!merchant && o.paymentId && <p className="small">{t('Payment reference')} · {o.paymentId}</p>}
           </>
         )}
       </div>
@@ -251,19 +252,19 @@ function OrderCard({
             {t('Pickup PIN')}
             <input
               className="input"
-              aria-label="Pickup PIN"
+              aria-label={t('Pickup PIN')}
               value={pin}
               maxLength={4}
               autoComplete="off"
               inputMode="numeric"
-              placeholder="4 digits"
+              placeholder={t('4 digits')}
               onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
             />
           </label>
           {locked ? (
-            <p className="small">Try again at {time(o.lockUntil!)}.</p>
+            <p className="small">{fill(t('Try again at {time}.'), { time: time(o.lockUntil!) })}</p>
           ) : (
-            o.attemptsLeft < 5 && <p className="small warn">{o.attemptsLeft} attempts left</p>
+            o.attemptsLeft < 5 && <p className="small warn">{fill(t('{count} attempts left'), { count: o.attemptsLeft })}</p>
           )}
         </>
       )}
@@ -271,21 +272,31 @@ function OrderCard({
         {cancel === cancellation && canCancel ? (
           <>
             <p>
-              {refundable
-                ? `Cancel and refund ${money(o.total)} to your original payment method?`
-                : releasable
-                  ? `Cancel this paid order and refund ${money(o.total)}? Its stock is released.`
-                  : merchant
-                  ? 'Decline this order?'
-                  : 'Cancel this order?'}
+              {fill(
+                t(
+                  refundable
+                    ? 'Cancel and refund {amount} to your original payment method?'
+                    : releasable
+                      ? 'Cancel this paid order and refund {amount}? Its stock is released.'
+                      : merchant
+                        ? 'Decline this order?'
+                        : 'Cancel this order?',
+                ),
+                { amount: money(o.total) },
+              )}
             </p>
             <div className="row">
               <button className="alt" onClick={() => ask(undefined)}>
-                Keep order
+                {t('Keep order')}
               </button>
               <button className="action" disabled={busy} onClick={() => action(cancellation)}>
-                Yes,{' '}
-                {releasable || refundable ? 'cancel and refund' : merchant ? 'decline' : 'cancel'}
+                {t(
+                  releasable || refundable
+                    ? 'Yes, cancel and refund'
+                    : merchant
+                      ? 'Yes, decline'
+                      : 'Yes, cancel',
+                )}
               </button>
             </div>
           </>
@@ -314,22 +325,24 @@ function OrderCard({
               <>
                 {board?.checkoutEnabled && (
                   <p className="small">
-                    Test payment only. Use <bdi>success@razorpay</bdi> for UPI or choose Netbanking,
-                    pick a bank and select Success. No money moves.
+                    {fill(
+                      t('Test payment only. Use {upi} for UPI or choose Netbanking, pick a bank and select Success. No money moves.'),
+                      { upi: 'success@razorpay' },
+                    )}
                   </p>
                 )}
                 {board?.checkoutEnabled && (
                   <button className="action" disabled={busy} onClick={() => action('checkout')}>
-                    {o.paymentPending ? 'Resume' : 'Pay'} {money(o.total)} · Razorpay test
+                    {fill(t(o.paymentPending ? 'Resume {amount}' : 'Pay {amount}'), { amount: money(o.total) })} · {t('Razorpay test')}
                   </button>
                 )}
                 {!board?.checkoutEnabled && board?.canSimulate && (
                   <button className="action" disabled={busy} onClick={() => action('pay')}>
-                    Simulate payment · {money(o.total)}
+                    {t('Simulate payment')} · {money(o.total)}
                   </button>
                 )}
                 {!board?.checkoutEnabled && !board?.canSimulate && (
-                  <p className="warn">Checkout is unavailable. Refresh to try again.</p>
+                  <p className="warn">{t('Checkout is unavailable. Refresh to try again.')}</p>
                 )}
               </>
             )}
@@ -390,7 +403,7 @@ export function OrderList({
         </div>
       )}
       <OrderError control={control} />
-      {!board && !control.error && <p className="small">Checking orders…</p>}
+      {!board && !control.error && <p className="small">{t('Checking orders…')}</p>}
       {board && !open.length && !past.length && (
         <div className="no-orders">
           <Icon name="basket" size={35} />
