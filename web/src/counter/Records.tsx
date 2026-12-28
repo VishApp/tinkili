@@ -4,6 +4,8 @@ import { formatDate, money, type Account, type Period } from '../shared/model'
 import { CounterError, inCloud, ownerEnabled, pickupPreview, message, refresh } from '../shared/api'
 import { Icon } from '../shared/Art'
 import { SavedReports } from './ReportTools'
+import { fill } from '../shared/shopText'
+import { insightText } from './insightText'
 import {
   type Route,
   useCounter,
@@ -19,11 +21,12 @@ import {
 } from '../shared/ui'
 
 function Reveal() {
-  const { hide, privacy } = useCounter()
+  const { hide, privacy } = useCounter(),
+    { t } = useWords()
   return (
     <button
       className="round"
-      aria-label={hide ? 'Show balances' : 'Hide balances'}
+      aria-label={t(hide ? 'Show balances' : 'Hide balances')}
       onClick={privacy}
     >
       <Icon name={hide ? 'closed' : 'eye'} />
@@ -41,8 +44,8 @@ function AccountDetail({ a, route }: { a: Account; route: Route }) {
       <DataRow label={customer ? t('To collect') : t('I owe')}>
         <span className="money">{money(a.balance)}</span>
       </DataRow>
-      {a.due && <DataRow label="Due date">{formatDate(a.due)}</DataRow>}
-      {a.promise && <DataRow label="Promised">{formatDate(a.promise)}</DataRow>}
+      {a.due && <DataRow label={t('Due date')}>{formatDate(a.due)}</DataRow>}
+      {a.promise && <DataRow label={t('Promised')}>{formatDate(a.promise)}</DataRow>}
       {route.page === 'promise' ? (
         <form
           className="stack"
@@ -56,14 +59,14 @@ function AccountDetail({ a, route }: { a: Account; route: Route }) {
           }}
         >
           <Field
-            label="Promised payment date"
+            label={t('Promised payment date')}
             type="date"
             min={shop.today}
             name="due"
             defaultValue={a.promise ?? ''}
             required
           />
-          <p className="small">Keep the original due date and balance.</p>
+          <p className="small">{t('Keep the original due date and balance.')}</p>
           <ReviewButton />
         </form>
       ) : a.balance > 0 ? (
@@ -81,7 +84,7 @@ function AccountDetail({ a, route }: { a: Account; route: Route }) {
             }}
           >
             <Field
-              label={(customer ? 'Received from ' : 'Paid to ') + a.name + ' ₹'}
+              label={fill(t(customer ? 'Received from {name}' : 'Paid to {name}'), { name: a.name }) + ' ₹'}
               name="amount"
               type="number"
               min={0.01}
@@ -97,18 +100,18 @@ function AccountDetail({ a, route }: { a: Account; route: Route }) {
               value={method}
               onChange={select}
             />
-            <p className="small">This records a payment without moving money.</p>
-            <ReviewButton>Review payment</ReviewButton>
+            <p className="small">{t('This records a payment without moving money.')}</p>
+            <ReviewButton>{t('Review payment')}</ReviewButton>
           </form>
           {customer && (
             <button className="link" onClick={() => open('promise', a.id)}>
               <Icon name="cal" size={17} />
-              Promise to pay
+              {t('Promise to pay')}
             </button>
           )}
         </>
       ) : (
-        <p className="positive">Paid in full</p>
+        <p className="positive">{t('Paid in full')}</p>
       )}
     </>
   )
@@ -144,7 +147,7 @@ export function Credit({ route }: { route: Route }) {
       />
       {page === 'creditRequest' ? (
         <>
-          <p className="small">Only a confirmed credit sale adds to a balance.</p>
+          <p className="small">{t('Only a confirmed credit sale adds to a balance.')}</p>
           <div>
             {shop.creditRequests?.map((r) => (
               <Entry
@@ -159,7 +162,7 @@ export function Credit({ route }: { route: Route }) {
                       className="link"
                       onClick={() => review({ type: 'resolve_credit', customer: r.name })}
                     >
-                      Close
+                      {t('Close')}
                     </button>
                   </span>
                 }
@@ -176,16 +179,16 @@ export function Credit({ route }: { route: Route }) {
           >
             <div className="pair">
               <Field list="customer" label={t('Customer')} name="name" required />
-              <Field label="Requested ₹" type="number" name="amount" min={0.01} required />
+              <Field label={t('Requested') + ' ₹'} type="number" name="amount" min={0.01} required />
             </div>
             {datalist('customer', shop)}
-            <ReviewButton>Review credit request</ReviewButton>
+            <ReviewButton>{t('Review credit request')}</ReviewButton>
           </form>
         </>
       ) : (
         <>
           <div className="row">
-            <p className="small">{customer ? 'Customer balances' : 'Supplier balances'}</p>
+            <p className="small">{t(customer ? 'Customer balances' : 'Supplier balances')}</p>
             <b className="money">{show(list.reduce((sum, a) => sum + a.balance, 0))}</b>
           </div>
           <div>
@@ -196,12 +199,12 @@ export function Credit({ route }: { route: Route }) {
                 title={a.name}
                 description={
                   a.promise
-                    ? 'Promised ' + formatDate(a.promise)
+                    ? fill(t('Promised {date}'), { date: formatDate(a.promise) })
                     : !a.balance
-                      ? 'Paid in full'
+                      ? t('Paid in full')
                       : a.due
-                        ? (a.due < shop.today ? 'Overdue · ' : 'Due ') + formatDate(a.due)
-                        : 'No due date'
+                        ? fill(t(a.due < shop.today ? 'Overdue · {date}' : 'Due {date}'), { date: formatDate(a.due) })
+                        : t('No due date')
                 }
                 end={show(a.balance)}
                 onClick={() => open('pay', a.id)}
@@ -209,9 +212,11 @@ export function Credit({ route }: { route: Route }) {
             ))}
           </div>
           <p className="noterow">
-            {customer
-              ? 'Record unpaid amounts when you save a bill.'
-              : 'Record a supplier balance when receiving stock.'}
+            {t(
+              customer
+                ? 'Record unpaid amounts when you save a bill.'
+                : 'Record a supplier balance when receiving stock.',
+            )}
           </p>
           <button className="alt" onClick={() => open(customer ? 'bill' : 'stock')}>
             {customer ? t('Bill') : t('Stock')}
@@ -262,8 +267,8 @@ function StockUpdate({ id }: { id?: string }) {
   if (!request || !pack?.qty)
     return (
       <>
-        <Title back="requests">Stock update</Title>
-        <p>This pack is unavailable.</p>
+        <Title back="requests">{t('Stock update')}</Title>
+        <p>{t('This pack is unavailable.')}</p>
       </>
     )
   async function share(clipboard: boolean) {
@@ -301,20 +306,20 @@ function StockUpdate({ id }: { id?: string }) {
   }
   return (
     <>
-      <Title back="requests">{shared ? 'Record pickup' : 'Share stock update'}</Title>
+      <Title back="requests">{t(shared ? 'Record pickup' : 'Share stock update')}</Title>
       <div className="pack-summary">
         <span className="symbol">
           <Icon name={shared ? 'basket' : 'magic'} size={21} />
         </span>
         <div className="grow">
-          <h3>{pack.name}</h3>
+          <h3>{t(pack.name)}</h3>
           <p className="small">
             {shared
-              ? 'Shared ' + formatDate(shared)
-              : request.count +
-                (request.count === 1 ? ' request' : ' requests') +
-                ' in 7 days'}{' '}
-            · {pack.qty} available
+              ? fill(t('Shared {date}'), { date: formatDate(shared) })
+              : fill(t(request.count === 1 ? '{count} request in 7 days' : '{count} requests in 7 days'), {
+                  count: request.count,
+                })}{' '}
+            · {fill(t('{count} available'), { count: pack.qty })}
           </p>
         </div>
         <b>{money(pack.price)}</b>
@@ -333,11 +338,10 @@ function StockUpdate({ id }: { id?: string }) {
           }}
         >
           <p className="noterow">
-            Use this for a new purchase from your update. Skip it if you already billed the
-            customer.
+            {t('Use this for a new purchase from your update. Skip it if you already billed the customer.')}
           </p>
           <Field
-            label="Quantity picked up"
+            label={t('Quantity picked up')}
             name="qty"
             type="number"
             min={1}
@@ -355,12 +359,12 @@ function StockUpdate({ id }: { id?: string }) {
             value={method}
             onChange={setMethod}
           />
-          <ReviewButton>Review pickup sale</ReviewButton>
+          <ReviewButton>{t('Review pickup sale')}</ReviewButton>
         </form>
       ) : (
         <>
           <label className="row">
-            Message language
+            {t('Message language')}
             <select
               className="update-language"
               value={lang}
@@ -385,10 +389,12 @@ function StockUpdate({ id }: { id?: string }) {
             </p>
           )}
           <p role="status" className={failed ? 'error' : 'small'}>
-            {status ||
-              (!copy
-                ? 'Checking stock…'
-                : 'Share on WhatsApp Status or with someone who asked. You choose who sees it.')}
+            {t(
+              status ||
+                (!copy
+                  ? 'Checking stock…'
+                  : 'Share on WhatsApp Status or with someone who asked. You choose who sees it.'),
+            )}
           </p>
           {limited ? (
             <div className="actionrow">
@@ -401,14 +407,14 @@ function StockUpdate({ id }: { id?: string }) {
             </div>
           ) : failed && (
             <button className="alt" onClick={() => location.reload()}>
-              Reload shop
+              {t('Reload shop')}
             </button>
           )}
           {copy && (
             <div className="actionrow">
               {typeof navigator.share === 'function' && (
                 <button className="action" disabled={checking} onClick={() => share(false)}>
-                  Share
+                  {t('Share')}
                 </button>
               )}
               <button
@@ -416,7 +422,7 @@ function StockUpdate({ id }: { id?: string }) {
                 disabled={checking}
                 onClick={() => share(true)}
               >
-                Copy message
+                {t('Copy message')}
               </button>
             </div>
           )}
@@ -426,7 +432,7 @@ function StockUpdate({ id }: { id?: string }) {
               disabled={busy || checking}
               onClick={() => review({ type: 'shared', item: pack.id })}
             >
-              <Icon name="tick" size={17} />I shared this
+              <Icon name="tick" size={17} />{t('I shared this')}
             </button>
           )}
         </>
@@ -437,7 +443,7 @@ function StockUpdate({ id }: { id?: string }) {
 
 export function Reports({ route }: { route: Route }) {
   const { shop, open, hide, review } = useCounter(),
-    { t, english } = useWords()
+    { t } = useWords()
   const [range, setRange] = useState<Period>(route.period || 'day')
   const report = shop.reports[range]
   const show = (amount: number) => (hide ? '••••' : money(amount))
@@ -445,7 +451,7 @@ export function Reports({ route }: { route: Route }) {
   if (route.page === 'request')
     return (
       <>
-        <Title back="requests">Log missing item</Title>
+        <Title back="requests">{t('Log missing item')}</Title>
         <form
           className="stack"
           onSubmit={(e) => {
@@ -455,13 +461,13 @@ export function Reports({ route }: { route: Route }) {
           }}
         >
           <Field
-            label="Item and pack size"
+            label={t('Item and pack size')}
             required
             name="name"
             defaultValue={route.id}
           />
           <Field
-            label="Number of requests"
+            label={t('Number of requests')}
             required
             type="number"
             min={1}
@@ -479,7 +485,7 @@ export function Reports({ route }: { route: Route }) {
       <>
         <Title back="today">{t('Missing items')}</Title>
         <p className="small">
-          What people couldn’t buy in the last 7 days. Share an update when the exact pack arrives.
+          {t('What people couldn’t buy in the last 7 days. Share an update when the exact pack arrives.')}
         </p>
         <div>
           {shop.requests.map((r) => {
@@ -491,8 +497,10 @@ export function Reports({ route }: { route: Route }) {
                   title={r.name}
                   description={
                     (r.count
-                      ? r.count + (r.count === 1 ? ' request' : ' requests')
-                      : 'Recent update') + (p ? ' · ' + p.qty + ' available' : ' · Not stocked')
+                      ? fill(t(r.count === 1 ? '{count} request' : '{count} requests'), { count: r.count })
+                      : t('Recent update')) +
+                    ' · ' +
+                    (p ? fill(t('{count} available'), { count: p.qty }) : t('Not stocked'))
                   }
                   onClick={() => open('request', r.name)}
                 />
@@ -502,13 +510,15 @@ export function Reports({ route }: { route: Route }) {
                     p ? open(p.qty ? 'outreach' : 'receive', p.id) : open('new', r.name)
                   }
                 >
-                  {r.sharedOn
-                    ? 'Record pickup'
-                    : p?.qty
-                      ? 'Share stock update'
-                      : p
-                        ? 'Receive stock'
-                        : 'Add this pack'}
+                  {t(
+                    r.sharedOn
+                      ? 'Record pickup'
+                      : p?.qty
+                        ? 'Share stock update'
+                        : p
+                          ? 'Receive stock'
+                          : 'Add this pack',
+                  )}
                   <Icon name="arr" size={17} />
                 </button>
               </div>
@@ -517,14 +527,14 @@ export function Reports({ route }: { route: Route }) {
         </div>
         <button className="action" onClick={() => open('request')}>
           <Icon name="add" size={18} />
-          Log a request
+          {t('Log a request')}
         </button>
       </>
     )
   if (route.page === 'insights')
     return (
       <>
-        <Title back="today">Shop insights</Title>
+        <Title back="today">{t('Shop insights')}</Title>
         <div>
           {shop.insights.map((i, index) => (
             <Entry
@@ -538,8 +548,8 @@ export function Reports({ route }: { route: Route }) {
                       : 'box'
               }
               key={index}
-              title={i.title}
-              description={i.reason}
+              title={insightText(t, i).title}
+              description={insightText(t, i).reason}
               onClick={() =>
                 open(
                   i.kind === 'demand'
@@ -555,7 +565,7 @@ export function Reports({ route }: { route: Route }) {
             />
           ))}
         </div>
-        {!shop.insights.length && <p className="small">Nothing needs your attention right now.</p>}
+        {!shop.insights.length && <p className="small">{t('Nothing needs your attention right now.')}</p>}
       </>
     )
   return (
@@ -568,14 +578,13 @@ export function Reports({ route }: { route: Route }) {
           <Reveal />
         </div>
       }>
-        {t('Sales')} · {report.sales} {t('Bill').toLowerCase()}
-        {!english || report.sales === 1 ? '' : 's'}
+        {t('Sales')} · {fill(t(report.sales === 1 ? '{count} bill' : '{count} bills'), { count: report.sales })}
       </Title>
       <Options
         choices={[
           ['day', t('Today')],
-          ['week', '7 × ' + t('Day')],
-          ['month', '30 × ' + t('Day')],
+          ['week', fill(t('{count} days'), { count: 7 })],
+          ['month', fill(t('{count} days'), { count: 30 })],
         ]}
         value={range}
         onChange={setRange}
@@ -594,27 +603,33 @@ export function Reports({ route }: { route: Route }) {
         <div className="pickup-total">
           <Icon name="basket" size={21} />
           <span className="grow">
-            {report.pickups} {report.pickups === 1 ? 'pickup' : 'pickups'}
-            {report.online ? '' : ' from updates'}
-            <small>Included in sales</small>
+            {fill(
+              t(
+                report.online
+                  ? report.pickups === 1 ? '{count} pickup' : '{count} pickups'
+                  : report.pickups === 1 ? '{count} pickup from updates' : '{count} pickups from updates',
+              ),
+              { count: report.pickups },
+            )}
+            <small>{t('Included in sales')}</small>
           </span>
           <strong>{show(report.pickupRevenue)}</strong>
         </div>
       )}
       {!report.profitKnown && (
-        <p className="small warn">Profit includes only items with a recorded cost.</p>
+        <p className="small warn">{t('Profit includes only items with a recorded cost.')}</p>
       )}
       <div className="noterow breakdown">
         <DataRow label={t('Cash')}>{show(report.cash)}</DataRow>
         <DataRow label="UPI">{show(report.upi)}</DataRow>
-        {Boolean(report.online) && <DataRow label="Online pickup">{show(report.online!)}</DataRow>}
+        {Boolean(report.online) && <DataRow label={t('Online pickup')}>{show(report.online!)}</DataRow>}
         <DataRow label={t('Credit')}>{show(report.credit)}</DataRow>
-        <DataRow label="Older credit collected">{show(report.collected)}</DataRow>
+        <DataRow label={t('Older credit collected')}>{show(report.collected)}</DataRow>
       </div>
       <div>
         <Entry
           icon="magic"
-          title="Shop insights"
+          title={t('Shop insights')}
           end={shop.insights.length}
           onClick={() => open('insights')}
         />
@@ -623,9 +638,11 @@ export function Reports({ route }: { route: Route }) {
           icon="ask"
           title={t('Missing items')}
           description={
-            shop.requests.some((r) => r.sharedOn)
-              ? 'Record a pickup from your update'
-              : 'See requests and share what’s in stock'
+            t(
+              shop.requests.some((r) => r.sharedOn)
+                ? 'Record a pickup from your update'
+                : 'See requests and share what’s in stock',
+            )
           }
           end={shop.requests.reduce((sum, x) => sum + x.count, 0)}
           onClick={() => open('requests')}
@@ -636,13 +653,13 @@ export function Reports({ route }: { route: Route }) {
           <h3 className="bold">{t(key === 'top' ? 'Most sold' : 'Slow sellers')}</h3>
           {report[key].map((r) => (
             <DataRow key={r.name} label={t(r.name)}>
-              {r.qty} sold
+              {fill(t('{count} sold'), { count: r.qty })}
             </DataRow>
           ))}
-          {!report[key].length && <p className="small">No items for this period.</p>}
+          {!report[key].length && <p className="small">{t('No items for this period.')}</p>}
         </section>
       ))}
-      <p className="small">Based on recorded sales · India time</p>
+      <p className="small">{t('Based on recorded sales · India time')}</p>
     </>
   )
 }
@@ -663,7 +680,7 @@ export function History() {
         {shop.history.map((h, i) => (
           <details key={i} className="activity">
             <summary>
-              {h.title} {h.undone && <span className="small">· Undone</span>}
+              {h.title} {h.undone && <span className="small">· {t('Undone')}</span>}
             </summary>
             <span className="small">
               {new Date(h.time).toLocaleString('en-IN', {
@@ -681,25 +698,27 @@ export function History() {
         ))}
       </div>
       {!shop.history.length && (
-        <p className="small">Your next confirmed action will appear here.</p>
+        <p className="small">{t('Your next confirmed action will appear here.')}</p>
       )}
       <SavedReports key={shop.shopId} />
       <footer className="shop-settings">
-        <strong>{shop.demo ? 'Shop data' : 'Owner account'}</strong>
+        <strong>{t(shop.demo ? 'Shop data' : 'Owner account')}</strong>
         <p className="small">
-          {shop.demo
-            ? 'Temporary records expire after 24 hours. Use fictional details only.'
-            : 'Your signed-in shop records are private.'}
+          {t(
+            shop.demo
+              ? 'Temporary records expire after 24 hours. Use fictional details only.'
+              : 'Your signed-in shop records are private.',
+          )}
         </p>
         <div className="row">
           {shop.demo && (
             <button className="link" onClick={() => review({ type: 'reset' })}>
-              Reset shop data
+              {t('Reset shop data')}
             </button>
           )}
           {inCloud() && (!shop.demo || ownerEnabled()) && (
             <button className="link" onClick={() => account(shop.demo)}>
-              {shop.demo ? 'Owner sign-in' : 'Sign out'}
+              {t(shop.demo ? 'Owner sign-in' : 'Sign out')}
             </button>
           )}
         </div>
