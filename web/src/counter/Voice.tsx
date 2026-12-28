@@ -155,7 +155,7 @@ export function Voice({
         <div className="voice-context">
           <button
             className="brand"
-            aria-label="Tinkili home"
+            aria-label={t('Tinkili home')}
             onClick={() => go('start')}
             disabled={busy || listening || active}
           >
@@ -263,7 +263,7 @@ export function Voice({
             maxLength={2000}
             enterKeyHint="send"
           />
-          <button type="submit" aria-label="Send" disabled={!value.trim() || busy}>
+          <button type="submit" aria-label={t('Send')} disabled={!value.trim() || busy}>
             <Icon name="send" weight={2.3} />
           </button>
         </form>
@@ -273,7 +273,7 @@ export function Voice({
           {t('Bill')} {draft.id}
         </span>
         <button className="link" onClick={() => open('waiting')}>
-          Open bills <Icon name="go" size={15} />
+          {t('Open bills')} <Icon name="go" size={15} />
         </button>
       </div>
     </header>
