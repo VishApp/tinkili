@@ -17,7 +17,7 @@ import { LanguageSettings } from './shared/Preferences'
 import { account, initIdentity, prepareIdentity, paired, leaveDemo, message, refresh, inCloud } from './shared/api'
 import { Bird } from './shared/Art'
 import type { Shop } from './shared/model'
-import { Language } from './shared/ui'
+import { Language, useWords } from './shared/ui'
 
 function readLanguage() {
   try {
@@ -49,6 +49,7 @@ function Routes({ switchLanguage }: { switchLanguage: (language: typeof locales.
   const [shop, set] = useState<Shop>()
   const [ready, setReady] = useState(false)
   const [error, failed] = useState('')
+  const { t } = useWords()
   function go(next: View) {
     const role = paired() ? 'customer' : next
     history.pushState(null, '', role === 'start' ? '/' : '/#' + role)
@@ -120,10 +121,10 @@ function Routes({ switchLanguage }: { switchLanguage: (language: typeof locales.
       <h2>Tinkili</h2>
       {error ? (
         <>
-          <p className="small">{error}</p>
+          <p className="small">{t(error)}</p>
           {view !== 'join' && (
             <button className="action" onClick={() => location.reload()}>
-              Try again
+              {t('Try again')}
             </button>
           )}
           {paired() ? (
@@ -135,21 +136,21 @@ function Routes({ switchLanguage }: { switchLanguage: (language: typeof locales.
                   .catch((e) => failed(message(e)))
               }
             >
-              Leave store
+              {t('Leave store')}
             </button>
           ) : (
             <button className="link" onClick={() => go('start')}>
-              Back to home
+              {t('Back to home')}
             </button>
           )}
           {inCloud() && !paired() && view !== 'join' && (
             <button className="link" onClick={() => account(false)}>
-              Sign out
+              {t('Sign out')}
             </button>
           )}
         </>
       ) : (
-        <p className="small">{view === 'join' ? 'Connecting to the store…' : 'Opening Tinkili…'}</p>
+        <p className="small">{t(view === 'join' ? 'Connecting to the store…' : 'Opening Tinkili…')}</p>
       )}
     </main>
   )
