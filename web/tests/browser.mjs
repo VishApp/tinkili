@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 import { existsSync } from 'node:fs'
+import { shopText } from '../src/shared/shopText.ts'
 
 const base = process.argv[2] || 'http://127.0.0.1:8000'
 assert(
@@ -93,10 +94,13 @@ try {
   assert.doesNotMatch(await main.innerText(), /Bread ×/)
   assert.equal((await data()).revision, 0)
   await click('Back')
-  const chooseLanguage = async (name) => {
-    await click('Language settings')
-    await click('Display language: ' + name)
-    await page.getByRole('dialog').getByRole('button', { name: 'Done', exact: true }).click()
+  let shown = 'en'
+  const chooseLanguage = async (name, lang = { Malayalam: 'ml', English: 'en' }[name]) => {
+    const t = shopText(shown)
+    await click(t('Language settings'))
+    await click(t('Display language') + ': ' + name)
+    await page.getByRole('dialog').getByRole('button', { name: shopText(lang)('Done'), exact: true }).click()
+    shown = lang
   }
   await click('Language settings')
   const languages = await page
@@ -320,7 +324,7 @@ try {
   await page.setViewportSize({ width: 360, height: 650 })
   await page.emulateMedia({ colorScheme: 'dark' })
   for (const [lang, name] of languages) {
-    await chooseLanguage(name)
+    await chooseLanguage(name, lang)
     await page.locator('.counter[lang=' + lang + ']').waitFor()
     await checkFrame()
     for (const btn of await page.locator('.nav button').all()) {
