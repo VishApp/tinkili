@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Icon } from '../shared/Art'
 import { ProductPhoto } from '../shared/ProductPhoto'
 import { type Draft, type Product, type Sale, changeQty, total, money, visible } from '../shared/model'
+import { fill } from '../shared/shopText'
 import { useCounter, useWords, Field, Title, Entry, ReviewButton, Options, datalist } from '../shared/ui'
 
 export function DraftSummary({ bill }: { bill: Draft }) {
@@ -26,16 +27,16 @@ export function DraftSummary({ bill }: { bill: Draft }) {
 
 export function Waiting() {
   const { waiting, draft, nextCustomer, open } = useCounter(),
-    { t, english } = useWords()
+    { t } = useWords()
   return (
     <>
-      <Title back="bill">{english ? 'Open bills' : t('Bill')}</Title>
+      <Title back="bill">{t('Open bills')}</Title>
       {visible(draft) && <DraftSummary bill={draft} />}
       {waiting.map((b) => (
         <DraftSummary key={b.id} bill={b} />
       ))}
       {!visible(draft) && !waiting.length && (
-        <p className="note-text">Your parked bills will appear here.</p>
+        <p className="note-text">{t('Your parked bills will appear here.')}</p>
       )}
       <div className="actionrow">
         <button className="action" onClick={() => nextCustomer()}>
@@ -43,7 +44,7 @@ export function Waiting() {
         </button>
         {visible(draft) && (
           <button className="alt" onClick={() => open('discard')}>
-            Discard #{draft.id}
+            {fill(t('Discard #{id}'), { id: draft.id })}
           </button>
         )}
       </div>
@@ -60,13 +61,13 @@ function Quantity({ product, qty }: { product: Product; qty: number }) {
     <span className="qty">
       <button
         type="button"
-        aria-label={'Remove one ' + t(product.name)}
+        aria-label={fill(t('Remove one {item}'), { item: t(product.name) })}
         onClick={() => change(Math.max(0, Number((qty - 1).toFixed(3))))}
       >
         <Icon name="minus" size={30} />
       </button>
       <input
-        aria-label={t(product.name) + ' quantity'}
+        aria-label={fill(t('{item} quantity'), { item: t(product.name) })}
         inputMode="decimal"
         value={text ?? qty}
         type="text"
@@ -85,7 +86,7 @@ function Quantity({ product, qty }: { product: Product; qty: number }) {
       />
       <button
         type="button"
-        aria-label={'Add one ' + t(product.name)}
+        aria-label={fill(t('Add one {item}'), { item: t(product.name) })}
         onClick={() => change(Number((qty + 1).toFixed(3)))}
       >
         <Icon name="add" size={30} />
@@ -111,10 +112,10 @@ export function Catalogue({ stock = false }: { stock?: boolean }) {
     <>
       <input
         className="input search"
-        aria-label="Find an item"
+        aria-label={t('Find an item')}
         type="search"
         value={query}
-        placeholder="Name, barcode or shelf"
+        placeholder={t('Name, barcode or shelf')}
         onChange={(e) => search(e.target.value)}
       />
       {stock ? (
@@ -124,7 +125,7 @@ export function Catalogue({ stock = false }: { stock?: boolean }) {
               key={p.id}
               icon={<ProductPhoto sku={p.id} photo={p.photo} name={p.name} />}
               title={t(p.name)}
-              description={[p.unit, p.shelf, money(p.price)].filter(Boolean).join(' · ')}
+              description={[p.unit && t(p.unit), p.shelf, money(p.price)].filter(Boolean).join(' · ')}
               onClick={() => open('item', p.id)}
               end={<b className={p.qty <= 0 ? 'error' : p.suggested > 0 ? 'warn' : ''}>{p.qty}</b>}
             />
@@ -143,7 +144,7 @@ export function Catalogue({ stock = false }: { stock?: boolean }) {
               <ProductPhoto sku={p.id} photo={p.photo} name={p.name} />
               <span>{t(p.name)}</span>
               <span className="small">
-                {p.qty <= 0 ? 'Sold out' : money(p.price) + (p.unit ? ' · ' + p.unit : '')}
+                {p.qty <= 0 ? t('Sold out') : money(p.price) + (p.unit ? ' · ' + t(p.unit) : '')}
               </span>
             </button>
           ))}
@@ -155,7 +156,7 @@ export function Catalogue({ stock = false }: { stock?: boolean }) {
       )}
       {!products.length && (
         <button className="alt" onClick={() => open('request', query)}>
-          Asked for “{query}”
+          {fill(t('Asked for “{item}”'), { item: query })}
         </button>
       )}
     </>
@@ -164,7 +165,7 @@ export function Catalogue({ stock = false }: { stock?: boolean }) {
 
 export function Bill({ adding }: { adding: boolean }) {
   const { shop, draft, waiting, nextCustomer, open, edit, review } = useCounter(),
-    { t, english } = useWords()
+    { t } = useWords()
   const sale = draft.sale
   const amount = total(sale, shop.products)
   const credit = sale.paid !== undefined || sale.method === 'credit'
@@ -179,7 +180,7 @@ export function Bill({ adding }: { adding: boolean }) {
       <div className="row title">
         <button className="bold" onClick={() => open('waiting')}>
           {t('Bill')} {draft.id}
-          {waiting.length ? ' · ' + waiting.length + ' waiting' : ''} <Icon name="down" size={16} />
+          {waiting.length ? ' · ' + fill(t('{count} waiting'), { count: waiting.length }) : ''} <Icon name="down" size={16} />
         </button>
         {adding ? (
           <button className="link" onClick={() => open('bill')}>
@@ -213,7 +214,7 @@ export function Bill({ adding }: { adding: boolean }) {
                     key={line.item}
                     onClick={() => edit(changeQty(sale, line.item, 0))}
                   >
-                    Remove unavailable item
+                    {t('Remove unavailable item')}
                   </button>
                 )
               return (
@@ -223,7 +224,7 @@ export function Bill({ adding }: { adding: boolean }) {
                     {t(p.name)}
                     <small>
                       {money(p.price)}
-                      {line.qty > p.qty && <span className="error"> · {p.qty} left</span>}
+                      {line.qty > p.qty && <span className="error"> · {p.qty} {t('left')}</span>}
                     </small>
                   </span>
                   <Quantity product={p} qty={line.qty} />
@@ -258,12 +259,12 @@ export function Bill({ adding }: { adding: boolean }) {
                   list="customer"
                   required
                   value={sale.customer ?? ''}
-                  placeholder="Name"
+                  placeholder={t('Name')}
                   onChange={(e) => update({ customer: e.target.value })}
                 />
                 {datalist('customer', shop)}
                 <Field
-                  label="Due date"
+                  label={t('Due date')}
                   type="date"
                   value={sale.due ?? ''}
                   onChange={(e) => update({ due: e.target.value || undefined })}
@@ -271,7 +272,7 @@ export function Bill({ adding }: { adding: boolean }) {
               </div>
               <div className="pair">
                 <Field
-                  label={t('Paid') + ' ₹'}
+                  label={t('Amount paid') + ' ₹'}
                   type="number"
                   value={sale.paid ?? ''}
                   max={amount}
@@ -283,7 +284,7 @@ export function Bill({ adding }: { adding: boolean }) {
                   }
                 />
                 <label>
-                  Paid by
+                  {t('Paid by')}
                   <select
                     className="input"
                     value={sale.method === 'cash' ? 'cash' : 'upi'}
@@ -301,7 +302,7 @@ export function Bill({ adding }: { adding: boolean }) {
             </>
           )}
           <ReviewButton disabled={credit && (!sale.customer?.trim() || balance < 0)}>
-            {english ? 'Review sale' : t('Bill')} · {money(amount)}
+            {t('Review sale')} · {money(amount)}
           </ReviewButton>
         </form>
       )}
