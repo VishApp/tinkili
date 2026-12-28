@@ -238,6 +238,7 @@ export function Storefront({ name = 'Tinkili' }: { name?: string }) {
 }
 
 export function Brand({ onHome, busy }: { onHome?: () => void; busy?: boolean }) {
+  const { t } = useWords()
   const mark = (
     <>
       <Bird />
@@ -245,7 +246,7 @@ export function Brand({ onHome, busy }: { onHome?: () => void; busy?: boolean })
     </>
   )
   return onHome ? (
-    <button className="market-brand" aria-label="Tinkili home" disabled={busy} onClick={onHome}>
+    <button className="market-brand" aria-label={t('Tinkili home')} disabled={busy} onClick={onHome}>
       {mark}
     </button>
   ) : (
@@ -253,7 +254,7 @@ export function Brand({ onHome, busy }: { onHome?: () => void; busy?: boolean })
   )
 }
 export function Landing({ go }: { go: SwitchView }) {
-  const { t, english } = useWords()
+  const { t } = useWords()
   return (
     <main className="landing">
       <div className="landing-wrap">
@@ -267,14 +268,12 @@ export function Landing({ go }: { go: SwitchView }) {
           </div>
           <section className="intro-copy">
             <h1>
-              {english ? 'Order groceries.' : t('Shop groceries')}
+              {t('Order groceries.')}
               <br />
-              <em>{english ? 'Run the shop.' : t('Open counter')}</em>
+              <em>{t('Run the shop.')}</em>
             </h1>
             <p>
-              {english
-                ? 'Speak or type to order for pickup, check stock or record a sale.'
-                : t('How can I help?')}
+              {t('Speak or type to order for pickup, check stock or record a sale.')}
             </p>
             <div className="role-cards">
               <button
