@@ -151,7 +151,7 @@ try {
   await click('Lakshmi Stores')
   await page.getByText('പലചരക്ക്', { exact: true }).waitFor()
   await fits()
-  await click('Tinkili home')
+  await click('Tinkili ഹോം')
   await page.locator('.keeper-card').click()
   await page.locator('.counter[lang=ml]').waitFor()
   await click('Lakshmi Stores')
