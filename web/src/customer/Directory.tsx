@@ -5,6 +5,7 @@ import { Preferences } from '../shared/Preferences'
 import { message } from '../shared/api'
 import { Icon } from '../shared/Art'
 import { useWords } from '../shared/ui'
+import { fill } from '../shared/shopText'
 import { money } from '../shared/model'
 import { findStores } from '../shared/StoreChoice'
 import {
@@ -143,12 +144,12 @@ function CompareShops({
                 <small>{t(row.unit)}</small>
               </span>
               <div className="units">
-                <button aria-label={'Remove one ' + row.name} onClick={() => step(index, -1)}>
+                <button aria-label={fill(t('Remove one {item}'), { item: t(row.name) })} onClick={() => step(index, -1)}>
                   <Icon name="minus" size={17} />
                 </button>
                 <b>{row.qty}</b>
                 <button
-                  aria-label={'Add one ' + row.name}
+                  aria-label={fill(t('Add one {item}'), { item: t(row.name) })}
                   disabled={row.qty >= 1000000}
                   onClick={() => step(index, 1)}
                 >
@@ -490,7 +491,7 @@ export function Directory({ go, openStore, initial, compareItems }: Props) {
         )}
         {error ? (
           <div className="alert" role="alert">
-            {error}
+            {t(error)}
             <button className="link" onClick={() => again((i) => i + 1)}>
               {t('Refresh')}
             </button>
