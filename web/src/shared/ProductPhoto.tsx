@@ -351,7 +351,7 @@ export function useProductPhoto({
         accept="image/*"
         ref={nativeCamera}
         capture="environment"
-        aria-label="Camera photo"
+        aria-label={t('Camera photo')}
         hidden
         onChange={pick}
       />
@@ -359,16 +359,16 @@ export function useProductPhoto({
         type="file"
         accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif"
         ref={gallery}
-        aria-label="Choose product photo"
+        aria-label={t('Choose product photo')}
         hidden
         onChange={pick}
       />
       {active ? (
         <div className="tk-camera-panel">
-          <video autoPlay playsInline muted ref={video} aria-label="Camera preview" />
+          <video autoPlay playsInline muted ref={video} aria-label={t('Camera preview')} />
           {!streaming && (
             <p className="small" role="status">
-              Waiting for the camera…
+              {t('Waiting for the camera…')}
             </p>
           )}
           <div className="tk-photo-buttons">
@@ -386,14 +386,14 @@ export function useProductPhoto({
           {exists && (
             <div className="tk-photo-preview">
               {selected ? (
-                <img src={url} alt="Product preview" />
+                <img src={url} alt={t('Product preview')} />
               ) : (
                 <ProductPhoto photo={photo} name={name} />
               )}
             </div>
           )}
           {pictures && (
-            <div className="tk-photo-compare" aria-label="Photo lighting" role="group">
+            <div className="tk-photo-compare" aria-label={t('Photo lighting')} role="group">
               <button type="button" aria-pressed={!enhanced} onClick={() => enhance(false)}>
                 {t('Original')}
               </button>
@@ -427,11 +427,11 @@ export function useProductPhoto({
           </div>
           {working || uploading ? (
             <p className="small" role="status">
-              {working ? 'Preparing photo on this device…' : 'Uploading photo for review…'}
+              {t(working ? 'Preparing photo on this device…' : 'Uploading photo for review…')}
             </p>
           ) : exists ? (
             <div className="tk-photo-foot">
-              <span>{selected ? 'Check the label before review.' : 'Current photo'}</span>
+              <span>{t(selected ? 'Check the label before review.' : 'Current photo')}</span>
               <button className="link" type="button" onClick={remove}>
                 {t('Remove photo')}
               </button>
@@ -439,7 +439,7 @@ export function useProductPhoto({
           ) : (
             pictures === null && (
               <div className="tk-photo-foot">
-                <span>Photo will be removed.</span>
+                <span>{t('Photo will be removed.')}</span>
                 <button type="button" className="link" onClick={() => replace(undefined)}>
                   {t('Restore')}
                 </button>
@@ -450,7 +450,7 @@ export function useProductPhoto({
       )}
       {error && (
         <p ref={errorText} className="error" role="alert">
-          {error}
+          {t(error)}
         </p>
       )}
     </fieldset>
