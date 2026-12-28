@@ -157,10 +157,10 @@ export function ReviewButton({
   disabled?: boolean
 }) {
   const { busy } = useCounter(),
-    { t, english } = useWords()
+    { t } = useWords()
   return (
     <button className="action" type="submit" disabled={busy || disabled}>
-      {children ?? (english ? 'Review changes' : t('Done'))}
+      {children ?? t('Review changes')}
       <Icon name="arr" size={18} />
     </button>
   )
