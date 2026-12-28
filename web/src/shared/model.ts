@@ -62,6 +62,7 @@ export type Product = {
   batches: { qty: number; expiry: string | null }[]
   suggested: number
   reason: string
+  facts?: Facts
   watch: boolean
   expired: number
 }
@@ -89,11 +90,13 @@ type Report = {
   top: Rank
   slow: Rank
 }
-type Insight = {
+export type Facts = Record<string, string | number | boolean>
+export type Insight = {
   id: string
   kind: 'restock' | 'slow' | 'expiry' | 'demand' | 'unpaid' | 'out'
   title: string
   reason: string
+  facts?: Facts
   qty: number
 }
 export type Shop = {
