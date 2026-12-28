@@ -7,6 +7,7 @@ import { Icon } from '../shared/Art'
 import { Preferences } from '../shared/Preferences'
 import { ProductPhoto, catalogueIndex } from '../shared/ProductPhoto'
 import { useWords } from '../shared/ui'
+import { fill } from '../shared/shopText'
 import { Directory } from './Directory'
 import { customerView, isStores, matches, listRequest, requestedCount } from './discovery'
 import { ListReview } from './ListReview'
@@ -67,7 +68,7 @@ function Stepper({
     return (
       <button
         className="add-good"
-        aria-label={'Add ' + product.name}
+        aria-label={t('Add') + ' ' + t(product.name)}
         onClick={() => update(1)}
         disabled={product.qty === 0}
       >
@@ -83,12 +84,12 @@ function Stepper({
     )
   return (
     <div className="units">
-      <button aria-label={'Remove one ' + product.name} onClick={() => update(qty - 1)}>
+      <button aria-label={fill(t('Remove one {item}'), { item: t(product.name) })} onClick={() => update(qty - 1)}>
         <Icon name="minus" size={17} weight={2.2} />
       </button>
       <b>{qty}</b>
       <button
-        aria-label={'Add one ' + product.name}
+        aria-label={fill(t('Add one {item}'), { item: t(product.name) })}
         onClick={() => update(qty + 1)}
         disabled={qty >= product.qty}
       >
@@ -221,14 +222,12 @@ function GroceryShop({
       if (!p || line.qty + (accumulated?.qty ?? 0) > p.qty) {
         warn(
           !p
-            ? 'That product is unavailable. Please choose another item.'
-            : 'Only ' +
-                p.qty +
-                ' ' +
-                p.name +
-                ' available. Your basket already has ' +
-                (accumulated?.qty ?? 0) +
-                '.',
+            ? t('That product is unavailable. Please choose another item.')
+            : fill(t('Only {count} {item} available. Your basket already has {basket}.'), {
+                count: p.qty,
+                item: t(p.name),
+                basket: accumulated?.qty ?? 0,
+              }),
         )
         return
       }
@@ -290,7 +289,7 @@ function GroceryShop({
     review(undefined)
   }
   const card = (
-    <aside className="basket-panel" aria-label="Your basket">
+    <aside className="basket-panel" aria-label={t('Your basket')}>
       <div className="market-heading">
         <h2>{t(quote ? 'Review order' : 'Your basket')}</h2>
         {mode === 'basket' ? (
@@ -441,7 +440,7 @@ function GroceryShop({
           {t('All stores')}
         </button>
       )}
-      <div className="shop-tabs" aria-label="Customer views">
+      <div className="shop-tabs" aria-label={t('Customer views')}>
         <button aria-pressed={mode === 'shop'} onClick={browse} disabled={busy}>
           <Icon name="store" size={18} />
           {t('Groceries')}
@@ -528,7 +527,7 @@ function GroceryShop({
             {nearby && <Nearby />}
             {voiceError && (
               <p className="alert" role="alert">
-                {voiceError}
+                {t(voiceError)}
               </p>
             )}
             <div className="market-heading">
