@@ -2,6 +2,8 @@ import { useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Icon } from '../shared/Art'
 import { request, savePairing, message } from '../shared/api'
+import { useWords } from '../shared/ui'
+import { fill } from '../shared/shopText'
 import './invite.css'
 
 export async function joinCustomer(token: string) {
@@ -16,6 +18,7 @@ export function Invite({ storeName }: { storeName?: string | null }) {
   const [notice, show] = useState('')
   const [busy, setBusy] = useState(false)
   const [connected, connect] = useState(0)
+  const { t } = useWords()
   async function issue() {
     if (busy) return
     setLink('')
@@ -59,12 +62,12 @@ export function Invite({ storeName }: { storeName?: string | null }) {
     <>
       {storeName !== undefined && (
         <label className="tk-public-name">
-          Shop name for customers
+          {t('Shop name for customers')}
           <input maxLength={60} value={name} disabled={busy} onChange={e => editName(e.target.value)} />
         </label>
       )}
       <button className="alt tk-invite" onClick={issue} disabled={busy || (storeName !== undefined && !name.trim())}>
-        <Icon name="store" size={18} /> Connect customer
+        <Icon name="store" size={18} /> {t('Connect customer')}
       </button>
       <dialog
         className="tk-pair"
@@ -74,20 +77,22 @@ export function Invite({ storeName }: { storeName?: string | null }) {
       >
         <div className="tk-invite-content">
           <div className="tk-invite-header">
-            <h2 id="tk-link-title">Connect a customer</h2>
-            <button aria-label="Close customer link" onClick={() => dialog.current?.close()}>
+            <h2 id="tk-link-title">{t('Connect a customer')}</h2>
+            <button aria-label={t('Close customer link')} onClick={() => dialog.current?.close()}>
               ×
             </button>
           </div>
           {busy ? (
-            <p role="status">Updating access…</p>
+            <p role="status">{t('Updating access…')}</p>
           ) : (
             link && (
               <>
                 <p>
-                  {local
-                    ? 'Open this link in a private window on this computer.'
-                    : 'Scan with another phone, or open this link in another browser.'}
+                  {t(
+                    local
+                      ? 'Open this link in a private window on this computer.'
+                      : 'Scan with another phone, or open this link in another browser.',
+                  )}
                 </p>
                 {!local && (
                   <QRCodeSVG
@@ -95,39 +100,38 @@ export function Invite({ storeName }: { storeName?: string | null }) {
                     size={178}
                     marginSize={3}
                     level="M"
-                    title="Open the customer shop"
+                    title={t('Open the customer shop')}
                     fgColor="#131533"
                   />
                 )}
                 <p className="small">
-                  One use within 10 minutes. Each customer sees only the catalogue and their own
-                  orders.
+                  {t('One use within 10 minutes. Each customer sees only the catalogue and their own orders.')}
                 </p>
                 {connected > 0 && (
                   <p className="small">
-                    {connected} connected · Use this link for the next customer.
+                    {fill(t('{count} connected · Use this link for the next customer.'), { count: connected })}
                   </p>
                 )}
                 <input
-                  aria-label="Private customer link"
+                  aria-label={t('Private customer link')}
                   value={link}
                   readOnly
                   onFocus={(e) => e.target.select()}
                 />
                 <button className="action" onClick={copy}>
-                  Copy customer link
+                  {t('Copy customer link')}
                 </button>
               </>
             )
           )}
           {notice && (
             <p className="small" role="status">
-              {notice}
+              {t(notice)}
             </p>
           )}
           {link && !busy && (
             <button className="link" onClick={() => revoke(false)}>
-              Cancel unused link
+              {t('Cancel unused link')}
             </button>
           )}
           {connected > 0 && !busy && (
@@ -136,18 +140,18 @@ export function Invite({ storeName }: { storeName?: string | null }) {
               onClick={() => {
                 if (
                   window.confirm(
-                    'Disconnect all customers? They will need new links to see their orders and pickup PINs.',
+                    t('Disconnect all customers? They will need new links to see their orders and pickup PINs.'),
                   )
                 )
                   void revoke(true)
               }}
             >
-              Disconnect all customers
+              {t('Disconnect all customers')}
             </button>
           )}
           {!link && !busy && (
             <button className="alt" onClick={issue}>
-              Create a new link
+              {t('Create a new link')}
             </button>
           )}
         </div>
