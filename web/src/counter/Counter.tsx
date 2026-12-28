@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { fill } from '../shared/shopText'
 import { type SwitchView } from '../Storefront'
 import { ProductPhoto } from '../shared/ProductPhoto'
 import { OrderList } from '../orders/OrderProgress'
@@ -168,7 +169,7 @@ export function Counter({
   }
   useEffect(() => () => transcription.current?.abort(), [])
   const [online, connect] = useState(navigator.onLine)
-  const { t, english, locale } = useWords()
+  const { t, locale } = useWords()
   const body = useRef<HTMLElement>(null)
   const current = useRef(drawer)
   const draft = active(drawer)
@@ -618,36 +619,38 @@ export function Counter({
           transcribing={transcribing === draft.id}
           problem={voiceProblem}
         />
-        <main ref={body} className={'work' + (result ? ' response' : '')} aria-label="Shop counter">
+        <main ref={body} className={'work' + (result ? ' response' : '')} aria-label={t('Shop counter')}>
           {online && !result && !busy && !draft.text && !draft.sale.items.length && page === 'home' &&
             <OfflineNotes shop={shop.shopId} onUse={text => mutate({text})} />}
           {updateReady && !retry && (
             <button className="link" onClick={() => location.reload()}>
-              Update ready · Reload Tinkili
+              {t('Update ready · Reload Tinkili')}
             </button>
           )}
           {retry && !busy && (
             <p className="noterow warn">
-              {result?.queued
-                ? 'Queued in this tab. No changes yet. Retry save when connected.'
-                : 'Save status unknown. Retry this confirmation to check or finish it once.'}
+              {t(
+                result?.queued
+                  ? 'Queued in this tab. No changes yet. Retry save when connected.'
+                  : 'Save status unknown. Retry this confirmation to check or finish it once.',
+              )}
             </p>
           )}
           {!online && !retry && (page === 'home' && !result && !draft.text && !draft.sale.items.length
             ? <OfflineNotes shop={shop.shopId} />
-            : <p className="noterow warn">Offline · keep editing here and retry when connected.</p>)}
-          {lost && <p className="error">This browser couldn’t save drafts. Keep this tab open.</p>}
+            : <p className="noterow warn">{t('Offline · keep editing here and retry when connected.')}</p>)}
+          {lost && <p className="error">{t('This browser couldn’t save drafts. Keep this tab open.')}</p>}
           {notice && (
             <div role="alert" className="alert">
-              <p className="grow">{notice}</p>
-              <button className="round" aria-label="Dismiss" onClick={() => warn('')}>
+              <p className="grow">{t(notice)}</p>
+              <button className="round" aria-label={t('Dismiss')} onClick={() => warn('')}>
                 <Icon name="x" size={18} />
               </button>
             </div>
           )}
           {busy && (
             <div className="loading" role="status">
-              Working…
+              {t('Working…')}
             </div>
           )}
           {saved && saved.revision === shop.revision && !result && !busy && (
@@ -667,7 +670,7 @@ export function Counter({
           {page === 'bill' && draft.pendingText && !retry && !result && !busy && (
             <div className="noterow">
               <p>
-                Bill {draft.id} · “{draft.pendingText}”
+                {t('Bill')} {draft.id} · “{draft.pendingText}”
               </p>
               <div className="row">
                 <button className="link" onClick={() => mutate({ pendingText: undefined })}>
@@ -677,7 +680,7 @@ export function Counter({
                   className="link"
                   onClick={() => mutate({ text: draft.pendingText || '', pendingText: undefined })}
                 >
-                  Use transcript
+                  {t('Use transcript')}
                 </button>
               </div>
             </div>
@@ -689,14 +692,14 @@ export function Counter({
           >
             {page === 'discard' ? (
               <>
-                <h2>Discard bill {draft.id}?</h2>
-                <p className="small">This removes this draft from the phone.</p>
+                <h2>{fill(t('Discard bill {id}?'), { id: draft.id })}</h2>
+                <p className="small">{t('This removes this draft from the phone.')}</p>
                 <div className="actionrow">
                   <button className="alt" onClick={() => open('bill')}>
                     {t('Cancel')}
                   </button>
                   <button className="action" onClick={() => nextCustomer(true)}>
-                    Discard bill
+                    {t('Discard bill')}
                   </button>
                 </div>
               </>
@@ -714,9 +717,7 @@ export function Counter({
                   {result.saved
                     ? t('Saved')
                     : isReview
-                      ? english
-                        ? 'Check before saving'
-                        : t('Save')
+                      ? t('Check before saving')
                       : 'Tinkili'}
                   {result.action?.type === 'sale' &&
                     !result.saved &&
@@ -771,7 +772,7 @@ export function Counter({
               )}
               {result.window && (
                 <p className="small">
-                  {result.window.start} – {result.window.end} · IST
+                  {result.window.start} – {result.window.end} · {t('IST')}
                   {result.window.includesToday && <> · {t('Includes today so far')}</>}
                   {result.window.recorded < result.window.days && (
                     <> · {t('Recorded days')} {result.window.recorded}/{result.window.days}</>
@@ -895,7 +896,7 @@ export function Counter({
                   {t('Try a different answer')}
                 </button>
               )}
-              {result.translationFallback && <p className="noterow warn">Translation unavailable · Showing English</p>}
+              {result.translationFallback && <p className="noterow warn">{t('Translation unavailable · Showing English')}</p>}
               {result.original && (
                 <details className="activity">
                   <summary>English</summary>
@@ -934,7 +935,7 @@ export function Counter({
                 )}
                 <button className="action" disabled={busy || recording || transcribing !== undefined || (retry && !online)} onClick={confirm}>
                   <Icon name="tick" size={18} />
-                  {retry ? (busy ? 'Saving…' : 'Retry save') : english ? 'Confirm' : t('Save')}
+                  {t(retry ? (busy ? 'Saving…' : 'Retry save') : 'Confirm')}
                 </button>
               </>
             ) : result.resume?.receipt ? (
@@ -957,7 +958,7 @@ export function Counter({
             )}
           </div>
         )}
-        <nav inert={retry} className="nav" aria-label="Shop">
+        <nav inert={retry} className="nav" aria-label={t('Shop')}>
           {tabs.map(([id, icon, text]) => (
             <button
               key={id}
@@ -975,8 +976,8 @@ export function Counter({
           ))}
           <button
             className="order-tab"
-            aria-label="Orders"
-            title={incoming ? incoming + ' awaiting acceptance' : 'Orders'}
+            aria-label={t('Orders')}
+            title={incoming ? fill(t('{count} awaiting acceptance'), { count: incoming }) : t('Orders')}
             aria-current={visitingOrders ? 'page' : undefined}
             onClick={() => open('orders')}
           >
@@ -985,7 +986,7 @@ export function Counter({
               {incoming > 0 && (
                 <b
                   role="status"
-                  aria-label={incoming === 1 ? '1 new order' : incoming + ' new orders'}
+                  aria-label={fill(t(incoming === 1 ? '{count} new order' : '{count} new orders'), { count: incoming })}
                 >
                   {incoming}
                 </b>
