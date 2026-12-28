@@ -313,14 +313,21 @@ def forecast(s, p, today, span):
 
 
 def horizon(s, p, today):
+    want, reason, _ = outlook(s, p, today)
+    return want, reason
+
+
+def outlook(s, p, today):
     days, sold, target = forecast(s, p, today, 2)
     if target is None:
-        return 0, "Wait for a full day of in-stock sales before estimating demand."
-    rate = sold / days
+        return 0, "Wait for a full day of in-stock sales before estimating demand.", {}
+    rate = f"{sold / days:.2f}".rstrip("0").rstrip(".")
     have = available(p, today)
-    return max(0, target - have), f"{sold} sold in {days} full days · {rate:.2f}".rstrip(
-        "0"
-    ).rstrip(".") + f"/day. Two days need {target}. {have} available."
+    return (
+        max(0, target - have),
+        f"{sold} sold in {days} full days · {rate}/day. Two days need {target}. {have} available.",
+        dict(sold=sold, days=days, rate=rate, need=target, have=have),
+    )
 
 
 def report(s, day, period):
@@ -409,7 +416,7 @@ def view(s, day):
     reports = {k: report(s, day, k) for k in ("day", "week", "month")}
     for k, p in s["products"].items():
         stock = available(p, day)
-        want, reason = horizon(s, p, day)
+        want, reason, facts = outlook(s, p, day)
         rule = s["shopping"].get(k, {})
         watch = rule.get("watch", False)
         qty = want if watch else rule.get("qty", 0)
@@ -431,6 +438,7 @@ def view(s, day):
                 "reserved": p.get("reserved", 0),
                 "suggested": want,
                 "reason": reason,
+                "facts": facts,
                 "watch": watch,
                 "batches": [dict(qty=b["qty"], expiry=b["expiry"]) for b in p["batches"]],
             }
@@ -444,6 +452,7 @@ def view(s, day):
                     if stock
                     else f"{p['name']} is out of stock",
                     reason=reason,
+                    facts=dict(facts, item=p["name"]),
                     qty=want,
                 )
             )
@@ -458,6 +467,13 @@ def view(s, day):
                         title=f"{p['name']} " + ("has expired" if expired else "expires soon"),
                         reason=f"{b['qty']} × {p['name']} · {b['expiry']} · {p['shelf'] or 'No shelf'}"
                         + (" · excluded from sales" if expired else ""),
+                        facts=dict(
+                            item=p["name"],
+                            qty=b["qty"],
+                            date=b["expiry"],
+                            shelf=p["shelf"] or "",
+                            expired=expired,
+                        ),
                         qty=b["qty"],
                     )
                 )
@@ -468,17 +484,19 @@ def view(s, day):
                 if day_after(day, -14) <= dt < day
             )
             if n <= 2:
-                value = (
-                    rs(sum(line_value(b["cost"] or 0, b["qty"]) for b in p["batches"])) + " at cost."
+                cost = (
+                    rs(sum(line_value(b["cost"] or 0, b["qty"]) for b in p["batches"]))
                     if all(b["cost"] is not None for b in p["batches"])
-                    else "Cost unknown."
+                    else ""
                 )
+                value = cost + " at cost." if cost else "Cost unknown."
                 insights.append(
                     dict(
                         id=k,
                         kind="slow",
                         title=f"{p['name']} is moving slowly",
                         reason=f"{n} sold in 14 full days. {available(p, day)} left. {value}",
+                        facts=dict(item=p["name"], sold=n, left=available(p, day), cost=cost),
                         qty=0,
                     )
                 )
@@ -492,6 +510,7 @@ def view(s, day):
                     kind="demand",
                     title=f"Customers asked for {r['name']}",
                     reason=f"{r['count']} recorded requests in 7 days. Consider a small trial.",
+                    facts=dict(item=r["name"], count=r["count"]),
                     qty=r["count"],
                 )
             )
@@ -506,6 +525,7 @@ def view(s, day):
                     kind="unpaid",
                     title=f"{a['name']} · {rs(a['balance'])} due",
                     reason=f"{a['kind'].title()} · {due}",
+                    facts=dict(name=a["name"], amount=rs(a["balance"]), kind=a["kind"], date=due),
                     qty=0,
                 )
             )
