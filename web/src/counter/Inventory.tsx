@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Icon } from '../shared/Art'
 import { ProductPhoto, useProductPhoto } from '../shared/ProductPhoto'
 import { Catalogue } from './Bills'
+import { fill } from '../shared/shopText'
+import { insightText, productReason } from './insightText'
 import { type Product, type Action, money, formatDate } from '../shared/model'
 import {
   type Route,
@@ -19,7 +21,7 @@ import {
 
 export function Suggest({ item }: { item: Product }) {
   const { review, open, busy } = useCounter(),
-    { t, english } = useWords()
+    { t } = useWords()
   return (
     <div className="actionrow agent-actions">
       {item.watch ? (
@@ -32,7 +34,7 @@ export function Suggest({ item }: { item: Product }) {
             className="alt"
             onClick={() => review({ type: 'watch', item: item.id, enabled: false })}
           >
-            {t('Pause')}
+            {t('Pause tracking')}
           </button>
         </>
       ) : (
@@ -50,9 +52,7 @@ export function Suggest({ item }: { item: Product }) {
               disabled={busy}
               onClick={() => review({ type: 'buy', item: item.id, qty: item.suggested })}
             >
-              {english
-                ? 'Add ' + item.suggested + ' once'
-                : '+' + item.suggested + ' · ' + t('Once')}
+              {fill(t('Add {count} once'), { count: item.suggested })}
             </button>
           )}
         </>
@@ -83,7 +83,7 @@ function StockCheck() {
           {p?.watch ? t('Tracking') + ' · ' + t(p.name) : t('Stock check')}
         </span>
         <button className="link" onClick={() => (buying ? open('why', p.id) : open('insights'))}>
-          {buying ? t('Why') + ' ' + p.suggested + '?' : 'All insights'}
+          {buying ? t('Why') + ' ' + p.suggested + '?' : t('All insights')}
           <Icon name="go" size={15} />
         </button>
       </div>
@@ -93,13 +93,13 @@ function StockCheck() {
             {idea
               ? !english && buying
                 ? t('Low stock') + ' · ' + t(p.name)
-                : t(idea.title)
-              : 'Start with your first item'}
+                : insightText(t, idea).title
+              : t('Start with your first item')}
           </h1>
           <p className="note-text">
             {!english && buying
               ? t('Stock') + ' ' + p.qty + ' · ' + t('Buy') + ' ' + p.suggested
-              : idea?.reason || 'Add a product and its price, then speak or type an order.'}
+              : (idea && insightText(t, idea).reason) || t('Add a product and its price, then speak or type an order.')}
           </p>
         </div>
         <div className="hero-art">
@@ -110,13 +110,13 @@ function StockCheck() {
         <Suggest item={p} />
       ) : (
         <button className="action" onClick={() => open(idea ? 'insights' : 'new')}>
-          {idea ? 'See shop insights' : t('New item')}
+          {idea ? t('See shop insights') : t('New item')}
         </button>
       )}
       {ready && (
         <button className="stock-lead" onClick={() => open('outreach', ready.item!)}>
           <Icon name="magic" size={18} />
-          <span className="grow">{ready.name} is in stock · Share update</span>
+          <span className="grow">{fill(t('{item} is in stock · Share update'), { item: t(ready.name) })}</span>
           <Icon name="go" size={16} />
         </button>
       )}
@@ -132,7 +132,7 @@ function StockCheck() {
               key={item.id}
               icon={<ProductPhoto sku={item.id} photo={item.photo} name={item.name} />}
               title={<bdi>{item.name}</bdi>}
-              description={money(item.price) + ' / ' + item.unit}
+              description={money(item.price) + ' / ' + t(item.unit)}
               end={<bdi>{item.qty}</bdi>}
               onClick={() => open('item', item.id)}
             />
@@ -254,7 +254,7 @@ function Receive({ item: p, received }: { item: Product; received?: Receipt }) {
   return (
     <>
       <Title back="item" id={p.id}>
-        Receive · {t(p.name)}
+        {t('Receive')} · {t(p.name)}
       </Title>
       <form
         className="stack"
@@ -275,7 +275,7 @@ function Receive({ item: p, received }: { item: Product; received?: Receipt }) {
       >
         <div className="pair">
           <Field
-            label="Units received"
+            label={t('Units received')}
             name="qty"
             type="number"
             inputMode="decimal"
@@ -294,9 +294,9 @@ function Receive({ item: p, received }: { item: Product; received?: Receipt }) {
         </div>
         <Field label={t('Expiry')} name="expiry" type="date" defaultValue={received?.expiry} />
         <Field
-          label="Supplier"
+          label={t('Supplier')}
           list="supplier"
-          placeholder="Optional"
+          placeholder={t('Optional')}
           value={supplier}
           onChange={(e) => set(e.target.value)}
         />
@@ -304,13 +304,13 @@ function Receive({ item: p, received }: { item: Product; received?: Receipt }) {
         {supplier.trim() && (
           <div className="pair">
             <Field
-              label={t('Paid') + ' ₹'}
+              label={t('Paid to supplier') + ' ₹'}
               name="paid"
               type="number"
               defaultValue={received?.paid}
               required
             />
-            <Field label="Due date" name="due" type="date" defaultValue={received?.due} />
+            <Field label={t('Due date')} name="due" type="date" defaultValue={received?.due} />
           </div>
         )}
         <ReviewButton />
@@ -330,7 +330,7 @@ function ProductDetails({ item: p }: { item: Product }) {
           <ProductPhoto sku={p.id} photo={p.photo} name={p.name} />
         </span>
         <span className="grow">
-          {p.unit}
+          {t(p.unit)}
           <small>
             {[p.shelf && t('Shelf') + ' ' + p.shelf, p.barcode].filter(Boolean).join(' · ')}
           </small>
@@ -338,7 +338,7 @@ function ProductDetails({ item: p }: { item: Product }) {
         <b>{money(p.price)}</b>
       </div>
       <DataRow label={t('Stock')}>{p.qty}</DataRow>
-      {Boolean(p.reserved) && <DataRow label="Reserved for pickup">{p.reserved}</DataRow>}
+      {Boolean(p.reserved) && <DataRow label={t('Reserved for pickup')}>{p.reserved}</DataRow>}
       <DataRow label={t('Unit cost')}>{p.costKnown ? money(p.cost) : t('Unknown')}</DataRow>
       <DataRow label={t('Profit per unit')}>
         {p.costKnown ? (
@@ -350,11 +350,11 @@ function ProductDetails({ item: p }: { item: Product }) {
           </button>
         )}
       </DataRow>
-      {p.aliases.length > 0 && <DataRow label="Also called">{p.aliases.join(', ')}</DataRow>}
+      {p.aliases.length > 0 && <DataRow label={t('Also called')}>{p.aliases.join(', ')}</DataRow>}
       <div className="actionrow">
         <button className="action" onClick={() => open('receive', p.id)}>
           <Icon name="add" size={17} />
-          Receive stock
+          {t('Receive stock')}
         </button>
         <button className="alt" onClick={() => open('edit', p.id)}>
           <Icon name="pen" size={17} />
@@ -362,12 +362,12 @@ function ProductDetails({ item: p }: { item: Product }) {
         </button>
       </div>
       {p.qty > 0 && <details className="stock-loss">
-        <summary>Damaged or lost stock</summary>
+        <summary>{t('Damaged or lost stock')}</summary>
         <form className="stack" onSubmit={event => {
           event.preventDefault()
           review({type: 'writeoff', item: p.id, qty: fieldData(event.currentTarget).number('qty')!})
         }}>
-          <Field type="number" name="qty" label={'Remove · ' + p.unit} min={0.001} max={p.qty} step={0.001} required />
+          <Field type="number" name="qty" label={t('Remove') + ' · ' + t(p.unit)} min={0.001} max={p.qty} step={0.001} required />
           <ReviewButton />
         </form>
       </details>}
@@ -378,17 +378,17 @@ function ProductDetails({ item: p }: { item: Product }) {
             key={index}
             label={
               b.expiry
-                ? (b.expiry < shop.today ? 'Expired · ' : 'Expiry · ') + formatDate(b.expiry)
-                : 'No date recorded'
+                ? fill(t(b.expiry < shop.today ? 'Expired · {date}' : 'Expiry · {date}'), { date: formatDate(b.expiry) })
+                : t('No date recorded')
             }
           >
-            {b.qty} × {p.unit || t('Item')}
+            {b.qty} × {p.unit ? t(p.unit) : t('Item')}
           </DataRow>
         ))}
       <Entry
         icon="basket"
         title={t('Buy list')}
-        description={p.reason}
+        description={productReason(t, p.reason, p.facts)}
         end={p.suggested || ''}
         onClick={() => open('why', p.id)}
       />
@@ -404,9 +404,9 @@ function BuyItem({ item: p }: { item: Product }) {
       <Title back="buy">
         {t(p.name)} · {t('Buy list')}
       </Title>
-      <div className="noterow">{p.reason}</div>
+      <div className="noterow">{productReason(t, p.reason, p.facts)}</div>
       <DataRow label={t('Stock')}>{p.qty}</DataRow>
-      {Boolean(p.reserved) && <DataRow label="Reserved for pickup">{p.reserved}</DataRow>}
+      {Boolean(p.reserved) && <DataRow label={t('Reserved for pickup')}>{p.reserved}</DataRow>}
       <DataRow label={t('Buy')}>{p.suggested}</DataRow>
       {p.watch && (
         <span className="label positive">
@@ -415,7 +415,7 @@ function BuyItem({ item: p }: { item: Product }) {
         </span>
       )}
       <p className="small">
-        Tracking adjusts the list as stock changes. No order goes to a supplier.
+        {t('Tracking adjusts the list as stock changes. No order goes to a supplier.')}
       </p>
       <Suggest item={p} />
       <form
@@ -427,7 +427,7 @@ function BuyItem({ item: p }: { item: Product }) {
       >
         <Field
           className="input"
-          label="Set quantity once"
+          label={t('Set quantity once')}
           type="number"
           min={0}
           step={1}
@@ -443,7 +443,7 @@ function BuyItem({ item: p }: { item: Product }) {
             className="link align-bottom"
             onClick={() => review({ type: 'buy', item: p.id, qty: 0 })}
           >
-            Remove
+            {t('Remove')}
           </button>
         )}
       </form>
@@ -495,26 +495,27 @@ export function Inventory({ route }: { route: InventoryRoute }) {
               key={index}
               icon={<ProductPhoto sku={p.id} photo={p.photo} name={p.name} />}
               title={t(p.name) + ' · ' + qty}
-              description={[p.shelf, p.unit].filter(Boolean).join(' · ')}
+              description={[p.shelf, p.unit && t(p.unit)].filter(Boolean).join(' · ')}
               end={
                 expiry ? (
                   <span className={expiry < shop.today ? 'error' : ''}>
-                    {expiry < shop.today ? 'Expired · ' : ''}
-                    {formatDate(expiry)}
+                    {expiry < shop.today
+                      ? fill(t('Expired · {date}'), { date: formatDate(expiry) })
+                      : formatDate(expiry)}
                   </span>
                 ) : (
-                  'Undated'
+                  t('Undated')
                 )
               }
               onClick={() => open('item', p.id)}
             />
           ))}
-          {!batches.length && <p className="small">No batches on hand.</p>}
+          {!batches.length && <p className="small">{t('No batches on hand.')}</p>}
         </div>
       )}
       {page === 'buy' && (
         <>
-          <p className="small">Your list only. No orders are sent.</p>
+          <p className="small">{t('Your list only. No orders are sent.')}</p>
           <div>
             {shop.buy.map((b) => (
               <Entry
@@ -532,9 +533,9 @@ export function Inventory({ route }: { route: InventoryRoute }) {
                 onClick={() => open('why', b.id)}
               />
             ))}
-            {!shop.buy.length && <p className="noterow">Your buy list is empty.</p>}
+            {!shop.buy.length && <p className="noterow">{t('Your buy list is empty.')}</p>}
           </div>
-          <h3 className="bold">Restock suggestions</h3>
+          <h3 className="bold">{t('Restock suggestions')}</h3>
           <div>
             {shop.products
               .filter((p) => p.suggested > 0 && !shop.buy.some((b) => b.id === p.id))
@@ -542,14 +543,14 @@ export function Inventory({ route }: { route: InventoryRoute }) {
                 <Entry
                   key={p.id}
                   title={t(p.name)}
-                  description={p.reason}
+                  description={productReason(t, p.reason, p.facts)}
                   end={'+' + p.suggested}
                   onClick={() => open('why', p.id)}
                 />
               ))}
           </div>
           <button className="link" onClick={() => open('stock')}>
-            Choose from all stock <Icon name="arr" size={16} />
+            {t('Choose from all stock')} <Icon name="arr" size={16} />
           </button>
         </>
       )}
