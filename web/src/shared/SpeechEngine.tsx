@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { devicePack, installDevicePack, type Pack } from './deviceSpeech'
+import { useWords } from './ui'
 
 // Native recognition is still under local evaluation.
 export const deviceTrial = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
@@ -9,6 +10,7 @@ type Status = Pack | 'checking' | 'failed'
 
 export function SpeechEngine({ speech, device, onDevice }: Props) {
   const [status, setStatus] = useState<Status>('checking')
+  const { t } = useWords()
   useEffect(() => {
     if (!device) return
     let cancelled = false
@@ -52,24 +54,24 @@ export function SpeechEngine({ speech, device, onDevice }: Props) {
   }
   return (
     <div className="tk-engine">
-      <div role="group" aria-label="Speech recognition">
+      <div role="group" aria-label={t('Speech recognition')}>
         <button type="button" aria-pressed={!device} onClick={() => onDevice(false)}>
           Sarvam
         </button>
         <button
           type="button"
-          aria-label="On device"
+          aria-label={t('On device')}
           aria-pressed={device}
           onClick={() => onDevice(true)}
         >
-          On device · Beta
+          {t('On device')} · Beta
         </button>
       </div>
       <small role="status">
-        {device ? details[status] : 'Sends audio to Sarvam for transcription.'}
+        {t(device ? details[status] : 'Sends audio to Sarvam for transcription.')}
         {device && (status === 'downloadable' || status === 'failed') && (
           <button type="button" onClick={download}>
-            {status === 'failed' ? 'Try again' : 'Download pack'}
+            {t(status === 'failed' ? 'Try again' : 'Download pack')}
           </button>
         )}
       </small>
