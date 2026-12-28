@@ -1,4 +1,5 @@
 import { locales, words } from './languages.ts'
+import { screenText, sameAs } from './screenText.ts'
 
 const labels = [
   'Groceries|My orders|Basket|Pickup only|Nearby stores|Find nearby stores|See ratings, opening hours and directions on Google Maps.|Open Google Maps|Area or PIN code (optional)',
@@ -550,5 +551,16 @@ export function shopText(id: string): (label: string) => string {
   const language = code === 'od' ? 'or' : code
   const fallback = words(Object.hasOwn(locales, language) ? locales[language] : locales.en)
   const local = translations.get(language)
-  return (label) => local?.get(label) ?? fallback(label)
+  const fixed = screenText[language]
+  const t = (label: string): string =>
+    fixed?.[label] ??
+    local?.get(label) ??
+    (language !== 'en' && Object.hasOwn(sameAs, label) ? older(sameAs[label], t) : fallback(label))
+  return t
 }
+
+const older = (alias: string | ((t: (label: string) => string) => string), t: (label: string) => string) =>
+  typeof alias === 'string' ? t(alias) : alias(t)
+
+export const fill = (text: string, values: Record<string, string | number>) =>
+  text.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? ''))
