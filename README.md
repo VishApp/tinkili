@@ -20,7 +20,7 @@ Most neighbourhood shops in India keep bills, stock and customer credit in a not
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
-  <img src="docs/architecture.svg" width="100%" alt="How Tinkili works: shopkeepers and customers use the web app; the server checks the visitor, understands the request with Sarvam AI, checks it against the shop, and saves to Firestore only after the shopkeeper confirms.">
+  <img src="docs/architecture.svg" width="100%" alt="How Tinkili works: shopkeepers and customers use the web app; the server checks the visitor, hears the request with Saaras, shortlists matching products with an on-server vector search, lets Sarvam-105B propose an action, checks it against the shop, and saves to Firestore only after the shopkeeper confirms.">
 </picture>
 
 The red path is the only way data gets saved: through the shopkeeper's review. Customers never see a shop's private data.
@@ -31,10 +31,11 @@ The red path is the only way data gets saved: through the shopkeeper's review. C
 
 1. **Speak.** The shopkeeper taps the mic and talks in their own language.
 2. **Hear.** Saaras v4 turns the speech into text.
-3. **Understand.** Sarvam-105B proposes a bill: items, quantities, UPI and credit.
-4. **Check.** Tinkili matches it to the shop's real items, prices and stock, and calculates in whole paise.
-5. **Review.** The shopkeeper sees the bill and confirms or fixes it.
-6. **Save.** The bill, stock and Asha's credit update in Firestore. Bulbul can read the reply aloud.
+3. **Find.** A vector search on the server shortlists the shop's matching products, such as milk and bread.
+4. **Understand.** Sarvam-105B reads the request and the shortlist, and proposes a bill: items, quantities, UPI and credit.
+5. **Check.** Tinkili matches it to the shop's real items, prices and stock, and calculates in whole paise.
+6. **Review.** The shopkeeper sees the bill and confirms or fixes it.
+7. **Save.** The bill, stock and Asha's credit update in Firestore. Bulbul can read the reply aloud.
 
 ### Sarvam AI in Tinkili
 
@@ -51,6 +52,7 @@ The red path is the only way data gets saved: through the shopkeeper's review. C
 |---|---|---|
 | Web app | React and TypeScript | The user's browser, served by the server |
 | Server | Python, FastAPI | Google Cloud Run, Mumbai (asia-south1) |
+| Vector search | Multilingual MiniLM encoder (ONNX) and [sqlite-vec](app/assistant/catalogue_index.py) | Inside the server, no separate database |
 | AI | Saaras, Sarvam-105B, Sarvam Translate, Bulbul | Sarvam AI API |
 | Data | Firestore (SQLite locally) | Google Cloud |
 | Sign-in and bot check | Firebase anonymous sign-in, App Check | Google Firebase |
