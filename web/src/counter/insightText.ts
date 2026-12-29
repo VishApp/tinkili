@@ -19,8 +19,9 @@ export function productReason(t: T, reason: string, facts?: Facts) {
 
 export function insightText(t: T, insight: Insight) {
   const f = insight.facts
-  const plain = { title: insight.title, reason: insight.reason }
-  if (!f) return plain
+  if (!f) return { title: insight.title, reason: insight.reason }
+  const date = typeof f.date === 'string' ? f.date : ''
+  const plain = { title: insight.title, reason: date ? insight.reason.replace(date, formatDate(date)) : insight.reason }
   const item = typeof f.item === 'string' ? t(f.item) : ''
   const values = { ...f, item }
   const title = {
