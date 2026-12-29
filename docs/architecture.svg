@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560">
-<title>How Tinkili works: shopkeepers and customers use the web app, the server checks the visitor, understands the request with Sarvam AI, checks it against the shop, and saves to Firestore only after the shopkeeper confirms.</title><style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="700" viewBox="0 0 1100 700">
+<title>How Tinkili works: the server checks the visitor, hears the request with Saaras, shortlists matching products with an on-server vector search, lets Sarvam-105B propose an action, checks it against the shop, and saves to Firestore only after the shopkeeper confirms.</title><style>
 text{font-family:Archivo,'Helvetica Neue',Helvetica,Arial,sans-serif;fill:#111111}
 .t{font-size:15px;font-weight:700}.s{font-size:13px;fill:#6b6b6b}.l{font-size:12px;fill:#6b6b6b}
 .box{fill:none;stroke:#111111;stroke-width:1.5}.soft{fill:none;stroke:#d9d9d9;stroke-width:1.5}
 .ar{stroke:#111111;stroke-width:1.5;fill:none}.dash{stroke-dasharray:5 4}
 .red{stroke:#e4002b;stroke-width:2.5}.redt{fill:#e4002b}
-</style><rect width="1100" height="560" fill="#ffffff"/><defs>
+</style><rect width="1100" height="700" fill="#ffffff"/><defs>
 <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#111111"/></marker>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e4002b"/></marker>
 </defs>
@@ -47,56 +47,58 @@ text{font-family:Archivo,'Helvetica Neue',Helvetica,Arial,sans-serif;fill:#11111
 <text class="l" x="424" y="224">reply</text>
 
 <text class="l" x="470" y="30">TINKILI SERVER · CLOUD RUN, MUMBAI</text>
-<rect class="box" x="470" y="44" width="330" height="410" rx="6"/>
-
+<rect class="box" x="470" y="44" width="330" height="566" rx="6"/>
 <rect class="soft" x="490" y="66" width="290" height="62" rx="5"/>
 <text class="t" x="506" y="92">1  Check the visitor</text>
 <text class="s" x="506" y="114">Their own sample shop · daily limits</text>
-<line class="ar" x1="635" y1="128" x2="635" y2="150" marker-end="url(#a)"/>
-
-<rect class="soft" x="490" y="152" width="290" height="62" rx="5"/>
-<text class="t" x="506" y="178">2  Understand the request</text>
-<text class="s" x="506" y="200">Speech to text, then a proposed action</text>
-<line class="ar" x1="635" y1="214" x2="635" y2="236" marker-end="url(#a)"/>
-
-<rect class="soft" x="490" y="238" width="290" height="62" rx="5"/>
-<text class="t" x="506" y="264">3  Check it against the shop</text>
-<text class="s" x="506" y="286">Real items, prices, stock and dates</text>
-<line class="ar" x1="635" y1="300" x2="635" y2="322" marker-end="url(#a)"/>
-
-<rect class="box red" x="490" y="324" width="290" height="70" rx="5"/>
-<text class="t redt" x="506" y="352">4  Shopkeeper reviews</text>
-<text class="s" x="506" y="376">Saved only after they confirm</text>
-
-<text class="s" x="490" y="430">Customers never see private shop data</text>
-
+<line class="ar" x1="635" y1="128" x2="635" y2="148" marker-end="url(#a)"/>
+<rect class="soft" x="490" y="150" width="290" height="62" rx="5"/>
+<text class="t" x="506" y="176">2  Hear the request</text>
+<text class="s" x="506" y="198">Saaras turns speech into text</text>
+<line class="ar" x1="635" y1="212" x2="635" y2="232" marker-end="url(#a)"/>
+<rect class="soft" x="490" y="234" width="290" height="62" rx="5"/>
+<text class="t" x="506" y="260">3  Find the shop's products</text>
+<text class="s" x="506" y="282">Vector search · MiniLM + sqlite-vec</text>
+<line class="ar" x1="635" y1="296" x2="635" y2="316" marker-end="url(#a)"/>
+<rect class="soft" x="490" y="318" width="290" height="62" rx="5"/>
+<text class="t" x="506" y="344">4  Understand it</text>
+<text class="s" x="506" y="366">Sarvam-105B proposes an action</text>
+<line class="ar" x1="635" y1="380" x2="635" y2="400" marker-end="url(#a)"/>
+<rect class="soft" x="490" y="402" width="290" height="62" rx="5"/>
+<text class="t" x="506" y="428">5  Check it against the shop</text>
+<text class="s" x="506" y="450">Real items, prices, stock and dates</text>
+<line class="ar" x1="635" y1="464" x2="635" y2="484" marker-end="url(#a)"/>
+<rect class="box red" x="490" y="486" width="290" height="70" rx="5"/>
+<text class="t redt" x="506" y="512">6  Shopkeeper reviews</text>
+<text class="s" x="506" y="534">Saved only after they confirm</text>
+<text class="s" x="490" y="592">Customers never see private shop data</text>
 <text class="l" x="850" y="30">SERVICES</text>
-<rect class="box" x="850" y="44" width="230" height="190" rx="6"/>
+<rect class="box" x="850" y="44" width="230" height="350" rx="6"/>
 <text class="t" x="866" y="72">Sarvam AI</text>
 <text class="s" x="866" y="100">Saaras v4 · speech to text</text>
 <text class="s" x="866" y="126">Sarvam-105B · understands</text>
 <text class="s" x="866" y="152">Sarvam Translate · languages</text>
 <text class="s" x="866" y="178">Bulbul v4 · reads replies</text>
 <text class="s" x="866" y="196">aloud</text>
-<line class="ar" x1="780" y1="190" x2="846" y2="190" marker-end="url(#a)"/>
-<text class="l" x="806" y="168">audio</text>
-<text class="l" x="806" y="182">and text</text>
+<line class="ar" x1="780" y1="181" x2="846" y2="181" marker-end="url(#a)"/>
+<text class="l" x="806" y="172">audio</text>
+<line class="ar" x1="780" y1="349" x2="846" y2="349" marker-end="url(#a)"/>
+<text class="l" x="806" y="326">text +</text>
+<text class="l" x="806" y="340">items</text>
+<rect class="box" x="850" y="420" width="230" height="64" rx="6"/>
+<text class="t" x="866" y="446">Razorpay · test mode</text>
+<text class="s" x="866" y="468">Pickup payments</text>
+<line class="ar" x1="800" y1="452" x2="846" y2="452" marker-end="url(#a)"/>
+<rect class="box" x="850" y="504" width="230" height="84" rx="6"/>
+<text class="t" x="866" y="532">Firestore</text>
+<text class="s" x="866" y="554">Shops, stock, bills,</text>
+<text class="s" x="866" y="572">credit and orders</text>
+<path class="ar red" d="M780 521H846" marker-end="url(#ar)"/>
+<text class="l" x="800" y="513">saves</text>
+<rect class="soft" x="850" y="620" width="230" height="64" rx="6"/>
+<text class="t" x="866" y="646">Platform Studio</text>
+<text class="s" x="866" y="668">Private · usage and spend</text>
+<line class="ar dash" x1="965" y1="620" x2="965" y2="592" marker-end="url(#a)"/>
+<text class="l" x="973" y="610">reads usage</text>
 
-<rect class="box" x="850" y="262" width="230" height="64" rx="6"/>
-<text class="t" x="866" y="288">Razorpay · test mode</text>
-<text class="s" x="866" y="310">Pickup payments</text>
-<line class="ar" x1="800" y1="294" x2="846" y2="294" marker-end="url(#a)"/>
-
-<rect class="box" x="850" y="354" width="230" height="84" rx="6"/>
-<text class="t" x="866" y="382">Firestore</text>
-<text class="s" x="866" y="404">Shops, stock, bills,</text>
-<text class="s" x="866" y="422">credit and orders</text>
-<path class="ar red" d="M780 360H846" marker-end="url(#ar)"/>
-<text class="l" x="800" y="352">saves</text>
-
-<rect class="soft" x="850" y="476" width="230" height="64" rx="6"/>
-<text class="t" x="866" y="502">Platform Studio</text>
-<text class="s" x="866" y="524">Private · usage and spend</text>
-<line class="ar dash" x1="965" y1="476" x2="965" y2="442" marker-end="url(#a)"/>
-<text class="l" x="973" y="464">reads usage</text>
 </svg>
