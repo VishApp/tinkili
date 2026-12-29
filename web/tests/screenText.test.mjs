@@ -157,5 +157,15 @@ test('shop insights read in Hindi and Malayalam and stay unchanged elsewhere', a
     assert.deepEqual(insightText(t, restock), { title: restock.title, reason: restock.reason })
     assert.equal(productReason(t, restock.reason, restock.facts), restock.reason)
   }
+  assert.deepEqual(insightText(en, expiry), { title: 'Bread has expired', reason: '6 × Bread · 30 Dec 2026 · B1 · excluded from sales' })
+  const unpaid = {
+    id: 'asha',
+    kind: 'unpaid',
+    title: 'Asha · ₹120 due',
+    reason: 'Customer · 2026-12-28',
+    facts: { name: 'Asha', amount: '₹120', kind: 'customer', date: '2026-12-28' },
+    qty: 0,
+  }
+  assert.equal(insightText(en, unpaid).reason, 'Customer · 28 Dec 2026')
   assert.equal(productReason(ml, 'Wait', {}), ml('Wait for a full day of in-stock sales before estimating demand.'))
 })
