@@ -1,10 +1,99 @@
 # Tinkili
 
-**Run a neighbourhood shop by voice and let customers order from its shelves.** [Open Tinkili](https://tinkili-956161247619.asia-south1.run.app/) on a phone or computer. Choose **Shop groceries** or **Open counter**. Each visitor has an isolated collection of four fictional stores. Temporary shop records expire after 24 hours. No password or installation is needed.
+**Run a neighbourhood shop by voice and let customers order from its shelves.** The shopkeeper speaks in their own language. Sarvam AI works out what they mean, Tinkili checks it against the shop's real items and prices, and nothing is saved until the shopkeeper confirms it.
 
-Tinkili is a mobile web app with a FastAPI server. The microphone starts only after a tap. Speak one list or type it. Shop questions return an answer immediately. Changes to the ledger require review and confirmation.
+| | |
+|---|---|
+| Shopkeeper counter | [tinkili.web.app/shopkeeper](https://tinkili.web.app/shopkeeper) |
+| Customer shopping | [tinkili.web.app/customer](https://tinkili.web.app/customer) |
+| Demo video | [Hinglish voice billing for kirana shops](https://youtu.be/ESlMNyCmsCk) |
 
-[Repository layout](#repository-layout) · [Verification record](VERIFICATION.md) · [Cloud Run deployment](DEPLOY.md) · [Build plan](PLAN.md)
+Open the link on a phone or computer. No password or installation is needed. Each visitor gets an isolated set of four fictional stores, and temporary shop records expire after 24 hours. Payments run in Razorpay test mode, so no money moves.
+
+[How it works](#how-it-works) · [Set it up](#set-it-up) · [Try it](#try-a-complete-shift) · [Repository layout](#repository-layout) · [Verification record](VERIFICATION.md) · [Cloud Run deployment](DEPLOY.md)
+
+## Why it exists
+
+Most neighbourhood shops in India keep bills, stock and customer credit in a notebook. Shopkeepers serve customers all day and rarely have time to type. Tinkili lets them speak a sale such as “Asha took 2 milk and 1 bread, ₹60 by UPI, rest on credit” in Hindi, Malayalam, English or another Indian language, then check and confirm it in one tap. The same shop can then answer “Who owes me money?” or “How much milk should I restock?” and let nearby customers order for pickup.
+
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+  <img src="docs/architecture.svg" width="100%" alt="How Tinkili works: shopkeepers and customers use the web app; the server checks the visitor, understands the request with Sarvam AI, checks it against the shop, and saves to Firestore only after the shopkeeper confirms.">
+</picture>
+
+The red path is the only way data gets saved: through the shopkeeper's review. Customers never see a shop's private data.
+
+### One request, step by step
+
+“Asha took 2 milk and 1 bread, ₹60 by UPI, rest on credit.”
+
+1. **Speak.** The shopkeeper taps the mic and talks in their own language.
+2. **Hear.** Saaras v4 turns the speech into text.
+3. **Understand.** Sarvam-105B proposes a bill: items, quantities, UPI and credit.
+4. **Check.** Tinkili matches it to the shop's real items, prices and stock, and calculates in whole paise.
+5. **Review.** The shopkeeper sees the bill and confirms or fixes it.
+6. **Save.** The bill, stock and Asha's credit update in Firestore. Bulbul can read the reply aloud.
+
+### Sarvam AI in Tinkili
+
+| Sarvam product | What it does in Tinkili | Code |
+|---|---|---|
+| Saaras v4 | Turns each spoken request into text, for shopkeepers and customers | [sarvam.py](app/assistant/sarvam.py) |
+| Sarvam-105B | Understands the request and proposes a bill, stock change, report or basket | [planner.py](app/assistant/planner.py), [semantic_basket.py](app/orders/semantic_basket.py) |
+| Sarvam Translate | Translates requests in the other 12 languages into English, and translates answers and stock-update invitations back into the shop's language | [language.py](app/assistant/language.py), [main.py](app/main.py) |
+| Bulbul v4 Flash | Reads short answers aloud when the shopkeeper taps **Listen** | [spoken.py](app/assistant/spoken.py) |
+
+### What runs where
+
+| Part | Built with | Runs on |
+|---|---|---|
+| Web app | React and TypeScript | The user's browser, served by the server |
+| Server | Python, FastAPI | Google Cloud Run, Mumbai (asia-south1) |
+| AI | Saaras, Sarvam-105B, Sarvam Translate, Bulbul | Sarvam AI API |
+| Data | Firestore (SQLite locally) | Google Cloud |
+| Sign-in and bot check | Firebase anonymous sign-in, App Check | Google Firebase |
+| Payments | Razorpay | Test mode only |
+| Studio | Private admin service | Separate Cloud Run service |
+
+### Safe to try
+
+- Every bill, stock change and credit entry waits for the shopkeeper to confirm. The AI proposes, Tinkili checks against real data, and a person decides.
+- Every visitor gets their own sample shop. Invited customers only see the shop that invited them.
+- AI spending is capped each day: ₹15 per visitor, ₹50 per network, ₹25 per shop and ₹100 for everyone.
+
+### Languages
+
+The screen language and the speech language are set separately. There are 23 choices. Every Indian-language choice has core labels, sample orders and a Sarvam speech route. Hindi and Malayalam screen text has been reviewed word by word, including shop insights and restock reasons. Bulbul reads answers aloud in Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu.
+
+## Set it up
+
+You need Python 3.12, [uv](https://docs.astral.sh/uv/), Node 22.18 or newer and npm. Browser checks also need a recent Chrome or Chromium.
+
+1. Get the code.
+
+   ```sh
+   git clone https://github.com/VishApp/tinkili.git
+   cd tinkili
+   ```
+
+2. Add your Sarvam key for voice. Copy `.env.example` to `.env` and set `SARVAM_API_KEY`. The `.env` file is ignored by git, and the key stays on the server. Without a key, manual controls and short typed commands still work.
+3. Optionally, add Razorpay test keys as `RAZORPAY_TEST_KEY_ID` and `RAZORPAY_TEST_KEY_SECRET`. Only test keys are accepted. Without them, local development shows a clearly marked payment simulation.
+4. Start the app. The script creates the Python environment, installs packages, prepares the language encoder and builds the web app on first run.
+
+   ```sh
+   ./ops/start.sh
+   ```
+
+5. Open [127.0.0.1:8185](http://127.0.0.1:8185/) and choose **Open counter** or **Shop groceries**.
+6. Run the checks before changing code.
+
+   ```sh
+   ./ops/verify.sh
+   ```
+
+Set `REBUILD=1` to rebuild the web app after changing its source, or point `TINKILI_ENV_FILE` at a private dotenv file elsewhere. Restart after changing keys. The local server accepts loopback connections only. To try it on another phone, deploy it over HTTPS as described in [DEPLOY.md](DEPLOY.md). Chrome on Android can then **Install app**, which is optional. This project does not produce an APK.
 
 ## Find a product or add a photo
 
@@ -91,18 +180,6 @@ The [public API](app/main.py) serves the [web app](web/src/main.tsx). The [priva
 For example, [order questions](app/orders/questions.py) distinguish a current queue from a count over time. [Metrics](app/orders/metrics.py) count events recorded during [order transitions](app/orders/lifecycle.py). The [report](app/orders/reports.py) formats the answer for the counter. Keep those calculations independent of HTTP handlers so a spoken question and a typed question use the same rules.
 
 Add server tests in [tests](tests/) and browser or JavaScript tests in [web/tests](web/tests/). Run [the local checks](ops/verify.sh) with `./ops/verify.sh`. Run `python ops/release.py` without arguments to check the Cloud Run upload list without deploying.
-
-## Run locally
-
-Use Python 3.12, uv, Node 22.18+ and npm. Use a recent Chrome or Chromium for the browser checks. From a clean copy of the project run the following.
-
-```sh
-./ops/start.sh
-```
-
-Open [the local counter](http://127.0.0.1:8185/). For voice, create an ignored `.env` from `.env.example` with `SARVAM_API_KEY`, or point `TINKILI_ENV_FILE` at an existing, private dotenv file. Restart after changing it. Keys stay server-side. Optional Razorpay Test credentials use `RAZORPAY_TEST_KEY_ID` and `RAZORPAY_TEST_KEY_SECRET`. Only a test key is accepted. Without those credentials, loopback development offers a clearly marked local payment simulation. Cloud mode disables simulation. Without a key, manual controls and short local commands remain available. Set `REBUILD=1` to rebuild the web bundle after changing source. The local server accepts loopback connections only.
-
-Use an HTTPS deployment for a different phone. In Chrome on Android, open the URL and use **Install app** or **Add to Home screen**. Installation is optional. This project does not produce an APK.
 
 ## What happens to an order
 
