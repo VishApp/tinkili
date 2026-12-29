@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560">
+<title>How Tinkili works: shopkeepers and customers use the web app, the server checks the visitor, understands the request with Sarvam AI, checks it against the shop, and saves to Firestore only after the shopkeeper confirms.</title><style>
+text{font-family:Archivo,'Helvetica Neue',Helvetica,Arial,sans-serif;fill:#111111}
+.t{font-size:15px;font-weight:700}.s{font-size:13px;fill:#6b6b6b}.l{font-size:12px;fill:#6b6b6b}
+.box{fill:none;stroke:#111111;stroke-width:1.5}.soft{fill:none;stroke:#d9d9d9;stroke-width:1.5}
+.ar{stroke:#111111;stroke-width:1.5;fill:none}.dash{stroke-dasharray:5 4}
+.red{stroke:#e4002b;stroke-width:2.5}.redt{fill:#e4002b}
+</style><rect width="1100" height="560" fill="#ffffff"/><defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#111111"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e4002b"/></marker>
+</defs>
+
+<text class="l" x="20" y="30">PEOPLE</text>
+<rect class="box" x="20" y="90" width="160" height="72" rx="6"/>
+<text class="t" x="36" y="120">Shopkeeper</text>
+<text class="s" x="36" y="142">Counter app</text>
+<rect class="box" x="20" y="210" width="160" height="72" rx="6"/>
+<text class="t" x="36" y="240">Customer</text>
+<text class="s" x="36" y="262">Shop and pick up</text>
+
+<line class="ar" x1="180" y1="126" x2="226" y2="126" marker-end="url(#a)"/>
+<line class="ar" x1="180" y1="246" x2="226" y2="246" marker-end="url(#a)"/>
+<text class="l" x="186" y="116">speaks</text>
+<text class="l" x="186" y="236">orders</text>
+
+<text class="l" x="230" y="30">IN THE BROWSER</text>
+<rect class="box" x="230" y="70" width="190" height="230" rx="6"/>
+<text class="t" x="246" y="100">Tinkili web app</text>
+<text class="s" x="246" y="128">Counter and Shop screens</text>
+<text class="s" x="246" y="150">Mic or typing</text>
+<text class="s" x="246" y="172">Screen language and</text>
+<text class="s" x="246" y="190">speech language set apart</text>
+<text class="s" x="246" y="218">Hindi, Malayalam, English</text>
+<text class="s" x="246" y="236">and more</text>
+<text class="l" x="246" y="280">tinkili.web.app links here</text>
+
+<rect class="soft" x="230" y="350" width="190" height="86" rx="6"/>
+<text class="t" x="246" y="378">Firebase</text>
+<text class="s" x="246" y="400">Anonymous sign-in</text>
+<text class="s" x="246" y="420">App Check blocks bots</text>
+<line class="ar dash" x1="325" y1="300" x2="325" y2="346" marker-end="url(#a)"/>
+<text class="l" x="333" y="328">gets a pass</text>
+
+<line class="ar" x1="420" y1="170" x2="466" y2="170" marker-end="url(#a)"/>
+<line class="ar" x1="466" y1="206" x2="424" y2="206" marker-end="url(#a)"/>
+<text class="l" x="424" y="160">request</text>
+<text class="l" x="424" y="224">reply</text>
+
+<text class="l" x="470" y="30">TINKILI SERVER · CLOUD RUN, MUMBAI</text>
+<rect class="box" x="470" y="44" width="330" height="410" rx="6"/>
+
+<rect class="soft" x="490" y="66" width="290" height="62" rx="5"/>
+<text class="t" x="506" y="92">1  Check the visitor</text>
+<text class="s" x="506" y="114">Their own sample shop · daily limits</text>
+<line class="ar" x1="635" y1="128" x2="635" y2="150" marker-end="url(#a)"/>
+
+<rect class="soft" x="490" y="152" width="290" height="62" rx="5"/>
+<text class="t" x="506" y="178">2  Understand the request</text>
+<text class="s" x="506" y="200">Speech to text, then a proposed action</text>
+<line class="ar" x1="635" y1="214" x2="635" y2="236" marker-end="url(#a)"/>
+
+<rect class="soft" x="490" y="238" width="290" height="62" rx="5"/>
+<text class="t" x="506" y="264">3  Check it against the shop</text>
+<text class="s" x="506" y="286">Real items, prices, stock and dates</text>
+<line class="ar" x1="635" y1="300" x2="635" y2="322" marker-end="url(#a)"/>
+
+<rect class="box red" x="490" y="324" width="290" height="70" rx="5"/>
+<text class="t redt" x="506" y="352">4  Shopkeeper reviews</text>
+<text class="s" x="506" y="376">Saved only after they confirm</text>
+
+<text class="s" x="490" y="430">Customers never see private shop data</text>
+
+<text class="l" x="850" y="30">SERVICES</text>
+<rect class="box" x="850" y="44" width="230" height="190" rx="6"/>
+<text class="t" x="866" y="72">Sarvam AI</text>
+<text class="s" x="866" y="100">Saaras v4 · speech to text</text>
+<text class="s" x="866" y="126">Sarvam-105B · understands</text>
+<text class="s" x="866" y="152">Sarvam Translate · languages</text>
+<text class="s" x="866" y="178">Bulbul v4 · reads replies</text>
+<text class="s" x="866" y="196">aloud</text>
+<line class="ar" x1="780" y1="190" x2="846" y2="190" marker-end="url(#a)"/>
+<text class="l" x="806" y="168">audio</text>
+<text class="l" x="806" y="182">and text</text>
+
+<rect class="box" x="850" y="262" width="230" height="64" rx="6"/>
+<text class="t" x="866" y="288">Razorpay · test mode</text>
+<text class="s" x="866" y="310">Pickup payments</text>
+<line class="ar" x1="800" y1="294" x2="846" y2="294" marker-end="url(#a)"/>
+
+<rect class="box" x="850" y="354" width="230" height="84" rx="6"/>
+<text class="t" x="866" y="382">Firestore</text>
+<text class="s" x="866" y="404">Shops, stock, bills,</text>
+<text class="s" x="866" y="422">credit and orders</text>
+<path class="ar red" d="M780 360H846" marker-end="url(#ar)"/>
+<text class="l" x="800" y="352">saves</text>
+
+<rect class="soft" x="850" y="476" width="230" height="64" rx="6"/>
+<text class="t" x="866" y="502">Platform Studio</text>
+<text class="s" x="866" y="524">Private · usage and spend</text>
+<line class="ar dash" x1="965" y1="476" x2="965" y2="442" marker-end="url(#a)"/>
+<text class="l" x="973" y="464">reads usage</text>
+</svg>
